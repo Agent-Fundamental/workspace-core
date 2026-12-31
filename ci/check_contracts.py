@@ -31,12 +31,13 @@ except (OSError, yaml.YAMLError) as exc:
 FROM_RE = re.compile(r"^[ \t]*FROM(?![ \t]+\S+[ \t]+import\b)[ \t]+(?:--platform=\S+[ \t]+)?"
                      r"['\"]?([^'\"\s#]+)['\"]?(?:[ \t]+AS[ \t]+([\w.-]+))?", re.M | re.I)
 HEREDOC = re.compile(r"""(?<!<)<<-?(?!<)[ \t]*['"]?([\w.-]+)['"]?[^\n]*\n"""
-                     r"(.*?)(?:^[ \t]*\1[ \t]*\r?$|\Z)", re.M | re.S)
+                     r"(.*?)^[ \t]*\1[ \t]*\r?$", re.M | re.S)
+DOCKER_HEREDOC = re.compile(r"^[ \t]*(?i:RUN|COPY|ADD)\b[^\n]*?" + HEREDOC.pattern, re.M | re.S)
 
 
 def docker_images(text):
     stages = {"scratch"}
-    for image, alias in FROM_RE.findall(text):
+    for image, alias in FROM_RE.findall(DOCKER_HEREDOC.sub("", text)):
         if image.lower() not in stages:
             yield image
         if alias:

@@ -37,6 +37,7 @@ def test_x1_passes_pinned():
     assert _x1("FROM base AS builder\nFROM builder", "Dockerfile")
     assert _x1("image: scratch")
     assert _x1("run: |\n  cat <<A\n  FROM alpine:3 AS base\n  A\n  cat <<B\n  FROM base\n  B")
+    assert _x1("FROM alpine:3\nRUN <<BUILD\ncat <<'TEXT'\nFROM scratch AS base\nTEXT\nBUILD\nFROM base", "Dockerfile")
     assert not _x1("""run: |
   cat <<'OUTER' > Dockerfile
   FROM alpine:3 AS base
