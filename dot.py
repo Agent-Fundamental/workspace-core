@@ -227,10 +227,7 @@ class Access:
             if action != "read" and session["persistent"]:
                 db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
             visible = []
-            recent = list(requests)[-MAX_PROPOSALS:]
-            if result_id and result_id not in recent:
-                recent = recent[1:] + [result_id]
-            for key in recent:
+            for key in list(requests)[-MAX_PROPOSALS:]:
                 record = requests[key]
                 if record["status"] == "approved":
                     visible.append(dispatch.lookup(db, record["id"]))

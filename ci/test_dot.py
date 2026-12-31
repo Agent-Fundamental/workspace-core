@@ -206,6 +206,12 @@ def test_paired_reload_retries_first_read():
         await page.update();
         assert.equal((await run(cancelled)).id, 4);
         Object.defineProperty(page, 'localStorage', {get() {throw Error('disabled');}});
+        page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).slot, 5);
+          return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
+            slot:6, jobs:[], submitted:5})};
+        };
+        assert.equal((await run(input)).status, 'already_submitted');
         form.reset = () => {};
         page.clear();
         assert.equal(el('view').hidden, true);
@@ -348,7 +354,8 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         now += dispatch.DAY
         assert request(dict(job, slot=state["slot"]))["remaining"] == 7
         replay = request(job)
-        assert replay["remaining"] == 7 and replay["jobs"][-1]["id"] == job["slot"]
+        assert replay["remaining"] == 7 and replay["submitted"] == job["slot"]
+        assert len(replay["jobs"]) == 8 and all(j["id"] != job["slot"] for j in replay["jobs"])
         assert db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 9
         now = state["until"]
         with pytest.raises(PermissionError):

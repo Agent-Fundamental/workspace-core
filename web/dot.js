@@ -6,6 +6,7 @@ const error = document.querySelector('[role=alert]');
 const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-form'), propose_job: form};
 let registration, policy, slot;
 let pendingPrefix;
+const pendingHere = new Map();
 let timer, active = false, queue = Promise.resolve();
 
 function currentToolManager() {
@@ -31,6 +32,7 @@ function clear() {
   byId('view').hidden = true;
   for (const id of ['notes', 'jobs', 'activity', 'code']) byId(id).textContent = '';
   form.reset();
+  pendingHere.clear();
   if (pendingPrefix) {
     try {
       for (const key of Object.keys(localStorage)) if (key.startsWith(pendingPrefix)) localStorage.removeItem(key);
@@ -55,7 +57,29 @@ async function propose({agent, prompt, minutes}, signal) {
 
 async function runJob({agent, prompt, minutes}, signal) {
   const state = await update({action: 'run', agent, prompt, minutes}, signal);
-  return state.jobs.find(job => job.id === state.submitted);
+  const job = state.jobs.find(job => job.id === state.submitted);
+  if (job) return job;
+  byId('status').textContent += ' · Already submitted. Result outside the latest eight jobs.';
+  return {id: state.submitted, status: 'already_submitted'};
+}
+
+function rememberSlot(key) {
+  let id = pendingHere.get(key);
+  try {
+    id ??= localStorage.getItem(key) ?? slot;
+    localStorage.setItem(key, id);
+  } catch {
+    id ??= slot;
+    pendingHere.set(key, id);
+  }
+  return id;
+}
+
+function forgetSlot(key, id) {
+  pendingHere.delete(key);
+  try {
+    if (localStorage.getItem(key) === id) localStorage.removeItem(key);
+  } catch { /* Storage is optional. */ }
 }
 
 async function register(proposals, retry = true) {
@@ -142,8 +166,7 @@ async function request(payload, signal, start) {
   if (payload.action === 'run') {
     const data = new TextEncoder().encode(JSON.stringify([payload.agent, payload.minutes, payload.prompt.trim()]));
     key = pendingPrefix + new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join('.');
-    payload.slot = localStorage.getItem(key) ?? slot;
-    localStorage.setItem(key, payload.slot);
+    payload.slot = rememberSlot(key);
   }
   clearTimeout(timer);
   try {
@@ -155,7 +178,7 @@ async function request(payload, signal, start) {
     if (!reply.ok) {
       if (reply.status >= 500 || reply.status === 429) throw Error('Temporarily unavailable. Try again shortly.');
       if (reply.status === 400 && ['propose', 'run'].includes(payload.action)) {
-        if (key && localStorage.getItem(key) === payload.slot) localStorage.removeItem(key);
+        if (key) forgetSlot(key, payload.slot);
         throw Error('Request declined. Refresh to check the policy, jobs and remaining budget.');
       }
       clear();
@@ -204,7 +227,7 @@ async function request(payload, signal, start) {
     await register(data.proposals);
     if (key) {
       signal?.throwIfAborted();
-      if (localStorage.getItem(key) === payload.slot) localStorage.removeItem(key);
+      forgetSlot(key, payload.slot);
     }
     return data;
   } finally {
@@ -217,7 +240,7 @@ function refresh() {
 }
 
 function showError(e) {
-  error.textContent = e.message;
+  error.textContent = e.message + (pendingHere.size ? ' Check Jobs before leaving this tab. Retry history is temporary.' : '');
 }
 
 const submitting = new WeakSet();
