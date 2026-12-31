@@ -116,6 +116,8 @@ def test_paired_reload_retries_first_read():
         waitForToolsUntil(promise) { ready = promise; }
       };
       const page = {document, toolManager, navigator:{}, AbortController, AbortSignal, clearTimeout, setTimeout() {},
+        TextEncoder, crypto:{subtle:{async digest(_, bytes) {return bytes;}}},
+        localStorage:{getItem(k) {return this[k];}, setItem(k,v) {this[k]=v;}, removeItem(k) {delete this[k];}},
         fetch: async path => {
           paths.push(path);
           if (paths.length === 2) return {status:503};
@@ -146,7 +148,8 @@ def test_paired_reload_retries_first_read():
         assert.match((await duplicate).error, /in progress/);
         host.dispatchEvent(Object.assign(new Event('toolcancel'), {toolName:'propose_job'}));
         await assert.rejects(result, {name:'AbortError'});
-        const state = {routes:{}, jobs:[], budget:{}, proposals:true};
+        page.Option = function() {};
+        const state = {routes:{codex:{online:true}}, jobs:[], budget:{}, proposals:true, remaining:8};
         page.toolManager = toolManager;
         resume({ok:true, json:async () => state});
         await reading;
@@ -163,6 +166,93 @@ def test_paired_reload_retries_first_read():
         };
         const job = await propose({agent:'codex', prompt:'test', minutes:1});
         assert.equal(job.status, 'pending');
+        let run, next = 1;
+        let available = false;
+        page.navigator.locks = {request(key, options, callback) {
+          assert.ok(options.ifAvailable);
+          return callback(available);
+        }};
+        document.modelContext = {registerTool({name, execute, annotations, inputSchema}) {
+          if (name !== 'run_job') return;
+          assert.equal(annotations.readOnlyHint, false);
+          assert.equal(inputSchema.properties.minutes.maximum, 5);
+          run = execute;
+        }};
+        page.fetch = async (url, options) => {
+          const {action, slot} = JSON.parse(options.body);
+          if (action === 'run') assert.equal(slot, next++);
+          return {ok:true, json:async () => ({...state, slot:next, auto:{agent:'codex', minutes:5},
+            jobs:[{id:slot, status:'queued'}], submitted:slot})};
+        };
+        await page.update();
+        await assert.rejects(run({agent:'codex', minutes:2, prompt:'one'}), /another tab/);
+        available = true;
+        const jobs = await Promise.all(['one', 'two'].map(prompt => run({agent:'codex', minutes:2, prompt})));
+        assert.deepEqual(jobs.map(j => j.id), [1, 2]);
+        const send = page.fetch;
+        const input = {agent:'codex', minutes:2, prompt:'lost'};
+        page.fetch = async (...args) => {
+          const reply = await send(...args);
+          if (JSON.parse(args[1].body).action === 'read') return reply;
+          throw Error('network');
+        };
+        await assert.rejects(run(input), /network/);
+        page.fetch = async () => ({ok:true, json:async () => ({...state, remaining:0,
+          routes:{}, auto:{agent:'codex', minutes:5}, slot:4})});
+        await page.update();
+        assert.equal(form.hidden, false);
+        assert.match(el('send-job').textContent, /Confirm/);
+        const saved = Object.keys(page.localStorage).find(k => k.startsWith('dot-unconfirmed-'));
+        page.localStorage.removeItem(saved);
+        page.fetch = send;
+        await assert.rejects(run({...input, prompt:'other'}), /No matching unconfirmed/);
+        page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).action, 'confirm');
+          assert.equal(JSON.parse(options.body).slot, 3);
+          return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
+            slot:4, jobs:[{id:3, status:'queued'}], submitted:3})};
+        };
+        const retry = run(input);
+        await assert.rejects(run(input), /Already in progress/);
+        assert.equal((await retry).id, 3);
+        const cancel = new AbortController();
+        const cancelled = {...input, prompt:'cancelled'};
+        page.fetch = async (url, options) => {
+          const {action, slot} = JSON.parse(options.body);
+          if (action === 'run') {
+            assert.equal(slot, 4);
+            cancel.abort();
+          }
+          return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
+            slot:cancel.signal.aborted ? 5 : 4, jobs:[{id:4, status:'queued'}], submitted:4})};
+        };
+        await assert.rejects(run(cancelled, {signal:cancel.signal}), {name:'AbortError'});
+        await page.update();
+        assert.equal((await run(cancelled)).id, 4);
+        Object.defineProperty(page, 'localStorage', {get() {throw Error('disabled');}});
+        page.fetch = async (url, options) => {
+          const {action, slot} = JSON.parse(options.body);
+          if (action === 'run') assert.equal(slot, 7);
+          return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
+            slot:7, jobs:[], submitted:7})};
+        };
+        assert.equal((await run(input)).status, 'already_submitted');
+        form.reset = () => {};
+        const stored = 'dot-unconfirmed-undefined-undefined-x';
+        const future = 'dot-unconfirmed-9999999999-other-key';
+        page.sessionStorage = {[stored]: 'pending', [future]: 'keep', removeItem(k) {delete this[k];}};
+        page.clear();
+        assert.equal(page.sessionStorage[stored], 'pending');
+        await page.update();
+        page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).action, 'read');
+          return {ok:true, json:async () => ({...state, grant:'new', auto:{agent:'codex', minutes:5}, slot:8})};
+        };
+        await assert.rejects(run(input), /Pairing changed/);
+        assert.equal(page.sessionStorage[stored], undefined);
+        assert.equal(page.sessionStorage[future], 'keep');
+        page.clear();
+        assert.equal(el('view').hidden, true);
         settled = true;
       });
       setImmediate(() => {
@@ -177,7 +267,7 @@ def test_legacy_note_checked_on_every_read(tmp_path):
         note = inventory.request(tmp_path, db, dict(action="propose", title="Style", body="Concise",
                                  kind="profile", project="", source="Author"), set())["item"]
         inventory.request(tmp_path, db, dict(action="approve", id=note["id"], rev=1), set())
-        access = dot.Access()
+        access = dot.Access(db)
         token, code = access.start(None)
         link = dict(action="link", project="scratch", proposals=False, notes=[note["id"]], **code)
         access.request(db, tmp_path, set(), link)
@@ -222,13 +312,180 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
             assert (await owner.post("/api/dot", json=dict(action="revoke", id=session))).is_success
             assert (await guest.post("/dot/api", json={"action":"read"})).status_code == 403
             assert (await owner.post("/api/dot", json=link)).status_code == 400
+            start = await guest.post("/dot/start", json={})
+            cookie = start.headers["set-cookie"].lower()
+            assert all(k in cookie for k in ("httponly", "secure", "samesite=strict", f"max-age={30 * 86400 + 300}"))
+            policy = dict(agent="codex", minutes=5)
+            trusted = dict(link, **start.json(), proposals=True, persistent=True, auto=policy)
+            state = (await owner.post("/api/dot", json=trusted)).json()
+            assert state["auto"] == policy and state["persistent"]
+            assert (await guest.get("/health")).json()["ready"]
+            opts["transport"] = httpx.ASGITransport(app=gateway.create())
+            assert (await guest.get("/health")).status_code == 503
+            assert (await guest.post("/dot/api", json={"action":"read"})).status_code == 503
+            async with httpx.AsyncClient(**opts, cookies=guest.cookies) as reopened:
+                assert (await reopened.get("/health")).json()["ready"]
+                assert (await reopened.post("/dot/start", json={})).json() == {}
+                assert (await reopened.post("/dot/api", json={"action":"read"})).json()["until"] == state["until"]
+                assert (await reopened.post("/api/dot", json={"action":"revoke", "id":state["id"]})).status_code == 401
+                async with httpx.AsyncClient(**opts) as signed_in:
+                    assert (await signed_in.post("/api/login", json={"key":key})).is_success
+                    assert (await signed_in.post("/api/dot", json=dict(action="revoke", id=state["id"]))).is_success
+                assert (await reopened.post("/dot/api", json={"action":"read"})).status_code == 403
     asyncio.run(run())
+
+
+def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
+    now = 20000 * dispatch.DAY
+    monkeypatch.setattr(dot.time, "time", lambda: now)
+    monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access(db)
+        token, code = access.start(None, db)
+
+        def request(data, guest=token):
+            return access.request(db, tmp_path, {"pc", "hub"}, data, guest)
+
+        link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True,
+                    auto=dict(agent="codex", minutes=5), **code)
+        for invalid in (dict(persistent=False), dict(notes=["private"]), dict(proposals=False),
+                        dict(auto=dict(agent="claude", minutes=5)), dict(auto=dict(agent="codex", minutes=True))):
+            with pytest.raises(ValueError):
+                request(dict(link, **invalid), None)
+        state = request(link, None)
+        assert state["until"] == now + 30 * dispatch.DAY
+        row = db.execute("SELECT state FROM dot_pair").fetchone()[0]
+        assert token not in row and code["code"] not in row
+        access = dot.Access(db)
+        state = request(dict(action="read"))
+        queries = []
+        db.set_trace_callback(queries.append)
+        with pytest.raises(PermissionError):
+            request(dict(action="read"), "0" * 72)
+        db.set_trace_callback(None)
+        assert all(q.startswith("SELECT ") for q in queries)
+        assert list(state["routes"]) == ["codex"] and not state["context"]
+        job = dict(action="run", agent="codex", minutes=5, prompt="Test", slot=state["slot"])
+        with pytest.raises(PermissionError):
+            request(job, code["code"])
+        for invalid in (dict(minutes=6), dict(minutes=True), dict(agent="gemini"), dict(project="other"),
+                        dict(notes=[]), dict(target="hub"), dict(slot="0" * 32), dict(action="propose")):
+            with pytest.raises(ValueError):
+                request(dict(job, **invalid))
+        monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "4")
+        with pytest.raises(ValueError, match="budget"):
+            request(job)
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
+        monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
+        assert request(dict(job, action="confirm")) == {"not_submitted": True}
+        with pytest.raises(ValueError, match="Stale request"):
+            request(job)
+        job["slot"] = request(dict(action="read"))["slot"]
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
+        state = request(job)
+        assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
+        access = dot.Access(db)
+        assert request(job) == state
+        assert request(dict(job, action="confirm")) == state
+        assert request(dict(job, action="confirm", prompt="Other")) == {"not_submitted": True}
+        dispatch.worker(db, "pc", dict(action="claim", agents=[], projects=[]))
+        assert request(job)["submitted"] == state["submitted"]
+        with pytest.raises(ValueError):
+            request(dict(job, slot=state["slot"], prompt="Unavailable"))
+        dispatch.worker(db, "pc", dict(action="claim", agents=["codex"], projects=["scratch"]))
+        with pytest.raises(ValueError):
+            request(dict(job, prompt="Changed"))
+        for i in range(7):
+            state = request(dict(job, prompt=str(i), slot=state["slot"]))
+        assert not state["remaining"] and db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 8
+        with pytest.raises(ValueError, match="Daily limit"):
+            request(dict(job, slot=state["slot"]))
+        now += dispatch.DAY
+        assert request(dict(job, slot=state["slot"]))["remaining"] == 7
+        replay = request(job)
+        assert replay["remaining"] == 7 and replay["submitted"] == job["slot"]
+        assert len(replay["jobs"]) == 8 and all(j["id"] != job["slot"] for j in replay["jobs"])
+        assert db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 9
+        now = state["until"] - 1
+        monkeypatch.setattr(dot.time, "time", lambda: now + int(db.in_transaction))
+        with pytest.raises(PermissionError):
+            request(dict(action="read"))
+        assert not db.execute("SELECT state FROM dot_pair").fetchone()[0]
+        monkeypatch.setattr(dot.time, "time", lambda: now)
+        access = dot.Access(db)
+        with pytest.raises(PermissionError):
+            request(dict(action="read"))
+        assert not request(dict(action="read"), None)
+        _, first = access.start(None, db)
+        current = request(dict(link, **first), None)
+        now = current["until"] - 1
+        monkeypatch.setattr(dot.time, "time", lambda: now + int(db.in_transaction))
+        _, second = access.start(None, db)
+        current = request(dict(link, **second), None)
+        now = current["until"] - 1
+        with pytest.raises(ValueError):
+            request(dict(link, code="invalid"), None)
+        assert not db.execute("SELECT state FROM dot_pair").fetchone()[0]
+        _, third = access.start(None, db)
+        current = request(dict(link, **third), None)
+        now = current["until"] - 1
+        assert request(dict(action="revoke", id=current["id"]), None) == {}
+        other, fresh = access.start(None, db)
+        request(dict(link, **fresh, persistent=False, auto=None), None)
+        now -= 1
+        assert not request(dict(action="read"), other)["persistent"]
+        with pytest.raises(PermissionError):
+            request(dict(action="read"))
+
+
+def test_short_approval_survives_failed_commit(tmp_path):
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access(db)
+        token, code = access.start(None, db)
+        access.request(db, tmp_path, {"pc"}, dict(action="link", **code, project="scratch", proposals=True, notes=[]))
+        proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
+        state = access.request(db, tmp_path, {"pc"}, proposal, token)
+        approve = dict(action="approve", id=state["submitted"])
+        db.set_authorizer(lambda op, arg, *_: sqlite3.SQLITE_DENY if op == sqlite3.SQLITE_TRANSACTION
+                          and arg == "COMMIT" else sqlite3.SQLITE_OK)
+        with pytest.raises(sqlite3.DatabaseError):
+            access.request(db, tmp_path, {"pc"}, approve)
+        db.set_authorizer(None)
+        db.rollback()
+        assert access.request(db, tmp_path, {"pc"}, approve)["jobs"][0]["status"] == "queued"
+
+
+def test_persistent_manual_review_and_rotation(tmp_path, monkeypatch):
+    now = int(dot.time.time())
+    monkeypatch.setattr(dot.time, "time", lambda: now)
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access(db, "first")
+        token, code = access.start(None, db)
+        link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True, **code)
+        access.request(db, tmp_path, {"pc"}, link)
+        with pytest.raises(ValueError):
+            access.request(db, tmp_path, {"pc"}, dict(action="run", agent="codex", prompt="Test", minutes=1), token)
+        proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
+        state = access.request(db, tmp_path, {"pc"}, proposal, token)
+        assert state["jobs"][0]["status"] == "pending"
+        now += 1800
+        access = dot.Access(db, "first")
+        with pytest.raises(ValueError):
+            access.request(db, tmp_path, {"pc"}, dict(action="approve", id=state["submitted"]))
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
+        new = dot.Access(db, "second")
+        assert not new.request(db, tmp_path, {"pc"}, dict(action="read"))
+        fresh, code = new.start(None, db)
+        new.request(db, tmp_path, {"pc"}, dict(link, **code))
+        with pytest.raises(PermissionError):
+            access.start(token, db)
+        assert new.start(fresh, db) == (fresh, {})
 
 
 @pytest.mark.parametrize("agent,target", [("codex", "pc"), ("gemini", "pc"), ("claude", "hub")])
 def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     def request(action, guest=None, **data):
         return access.request(db, tmp_path, {"pc", "hub"}, dict(action=action, **data), guest)
@@ -293,7 +550,7 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
 
 def test_approval_rechecks_route_before_commit(tmp_path, monkeypatch):
     with closing(sqlite3.connect(":memory:")) as db:
-        access = dot.Access()
+        access = dot.Access(db)
         token, pairing = access.start(None)
         def request(action, guest=None, **data):
             return access.request(db, tmp_path, {"pc"}, dict(action=action, **data), guest)
@@ -313,8 +570,8 @@ def test_approval_rechecks_route_before_commit(tmp_path, monkeypatch):
 
 
 def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
-    access = dot.Access()
     db = sqlite3.connect(":memory:")
+    access = dot.Access(db)
     token, pairing = access.start(None)
     for _ in range(130):
         access.start(None)
@@ -336,12 +593,18 @@ def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
     with pytest.raises(ValueError):
         request(dict(action="revoke", id=first["id"]))
     assert request({"action":"read"})["id"] == second["id"]
+    new = dot.Access(db)
+    _, code = new.start(None, db)
+    trusted = new.request(db, tmp_path, {"pc"}, dict(link, persistent=True, **code))
+    new.request(db, tmp_path, {"pc"}, dict(action="revoke", id=trusted["id"]))
+    with pytest.raises(PermissionError):
+        request({"action":"read"}, token)
     db.close()
 
 
 def test_read_only_without_workers(tmp_path):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     link = dict(action="link", project="scratch", notes=[], proposals=False, **pairing)
     with pytest.raises(ValueError):
@@ -353,7 +616,7 @@ def test_read_only_without_workers(tmp_path):
 
 def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     for i in range(51):
         key = f"{i:032x}"
@@ -373,7 +636,7 @@ def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
 
 def test_expiry_and_offline(tmp_path, monkeypatch):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     def request(action, guest=None, **data):
         return access.request(db, tmp_path, {"pc", "hub"}, dict(action=action, **data), guest)

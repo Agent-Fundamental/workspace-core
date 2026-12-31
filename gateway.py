@@ -90,8 +90,20 @@ def create():
     with closing(desk.connect()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
         dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
+        access = dot.Access(db, json.dumps([origin, keys], sort_keys=True))
     sessions = {}
-    access = dot.Access()
+
+    def ready():
+        try:
+            with closing(desk.connect()) as db:
+                access.stored(db)
+            return True
+        except (dot.Replaced, sqlite3.Error, ValueError, OSError):
+            return False
+
+    def start_guest(token):
+        with closing(desk.connect()) as db:
+            return access.start(token, db)
 
     def companion(data, guest):
         with closing(desk.connect()) as db:
@@ -100,7 +112,8 @@ def create():
     async def route(req):
         path = req.url.path
         if path == "/health" and req.method == "GET":
-            return response({"ready": True})
+            ok = await run_in_threadpool(ready)
+            return response({"ready": ok}, 200 if ok else 503)
         if req.headers.getlist("host") != [origin[8:]] or req.headers.getlist("x-forwarded-proto") != ["https"]:
             return response({}, 403)
         cookie = req.cookies.get(COOKIE)
@@ -154,9 +167,10 @@ def create():
             if not isinstance(data, dict):
                 return response({}, 400)
             if path == "/dot/start":
-                token, info = await run_in_threadpool(access.start, req.cookies.get(GUEST))
+                token, info = await run_in_threadpool(start_guest, req.cookies.get(GUEST))
                 result = response(info)
-                result.set_cookie(GUEST, token, secure=True, httponly=True, samesite="strict", max_age=2400)
+                result.set_cookie(GUEST, token, secure=True, httponly=True, samesite="strict",
+                                  max_age=dot.PAIR_LIFETIME + 300)
                 return result
             if path in {"/dot/api", "/api/dot"}:
                 guest = req.cookies.get(GUEST, "") if path == "/dot/api" else None
@@ -174,6 +188,8 @@ def create():
                 return result
             result = await run_in_threadpool(run, path, data, target if path == "/worker" else enabled)
             return response(result)
+        except dot.Replaced:
+            return response({}, 503)
         except PermissionError:
             return response({}, 403)
         except desk.inventory.Unavailable:
