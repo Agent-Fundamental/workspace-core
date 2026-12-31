@@ -29,7 +29,7 @@ The [Railway IaC file](.railway/railway.ts) manages the `workspace-web` service 
 
 From the repository root, install the authoring SDK with `npm install --no-save --no-package-lock --ignore-scripts railway@3.26.0`. Use the Railway CLI to link the intended project and environment.
 
-1. Before deploying a revision that removes `railway.toml`, run `railway config migrate status` in each affected environment. If the service pins the old file, run [cutover](https://docs.railway.com/infrastructure-as-code#cutover) with `railway config migrate cutover --service workspace-web`. Keep the local snapshot for `railway config migrate undo` until verified. Skip cutover for auto-detected files.
+1. Before deploying a revision that removes `railway.toml`, run `railway config migrate status` in each affected environment. If it lists `workspace-web` as reading Config as Code, including an auto-detected file, run [cutover](https://docs.railway.com/infrastructure-as-code#cutover) with `railway config migrate cutover --service workspace-web`. Check status again and proceed only when the service no longer reads Config as Code. Keep the local snapshot for `railway config migrate undo`. For an auto-detected file, restoring the old configuration also requires setting the file path in the dashboard.
 2. Run `railway config plan` and inspect the changes before `railway config apply`. Stop if the plan would detach, replace or shrink the volume.
 3. Deploy the Dockerfile separately and check `/health`. Confirm the service still mounts the original volume at `/data`.
 
