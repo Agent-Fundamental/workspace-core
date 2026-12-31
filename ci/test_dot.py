@@ -148,7 +148,7 @@ def test_paired_reload_retries_first_read():
         assert.match((await duplicate).error, /in progress/);
         host.dispatchEvent(Object.assign(new Event('toolcancel'), {toolName:'propose_job'}));
         await assert.rejects(result, {name:'AbortError'});
-        const state = {routes:{}, jobs:[], budget:{}, proposals:true};
+        const state = {routes:{}, jobs:[], budget:{}, proposals:true, remaining:8};
         page.toolManager = toolManager;
         resume({ok:true, json:async () => state});
         await reading;
@@ -190,10 +190,18 @@ def test_paired_reload_retries_first_read():
         assert.deepEqual(jobs.map(j => j.id), [1, 2]);
         const send = page.fetch;
         const input = {agent:'codex', minutes:2, prompt:'lost'};
-        page.fetch = async (...args) => { await send(...args); throw Error('network'); };
+        page.fetch = async (...args) => {
+          const reply = await send(...args);
+          if (JSON.parse(args[1].body).action === 'read') return reply;
+          throw Error('network');
+        };
         await assert.rejects(run(input), /network/);
-        page.fetch = send;
+        page.fetch = async () => ({ok:true, json:async () => ({...state, remaining:0,
+          routes:{codex:{online:true}}, auto:{agent:'codex', minutes:5}, slot:4})});
+        page.Option = function() {};
         await page.update();
+        assert.equal(form.hidden, false);
+        assert.match(el('send-job').textContent, /Confirm/);
         page.fetch = async (url, options) => {
           assert.equal(JSON.parse(options.body).slot, 3);
           return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
@@ -204,19 +212,22 @@ def test_paired_reload_retries_first_read():
         const cancelled = {...input, prompt:'cancelled'};
         page.fetch = async (url, options) => {
           const {action, slot} = JSON.parse(options.body);
-          if (action === 'run') assert.equal(slot, 4);
-          cancel.abort();
+          if (action === 'run') {
+            assert.equal(slot, 4);
+            cancel.abort();
+          }
           return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
-            slot:5, jobs:[{id:4, status:'queued'}], submitted:4})};
+            slot:cancel.signal.aborted ? 5 : 4, jobs:[{id:4, status:'queued'}], submitted:4})};
         };
         await assert.rejects(run(cancelled, {signal:cancel.signal}), {name:'AbortError'});
         await page.update();
         assert.equal((await run(cancelled)).id, 4);
         Object.defineProperty(page, 'localStorage', {get() {throw Error('disabled');}});
         page.fetch = async (url, options) => {
-          assert.equal(JSON.parse(options.body).slot, 5);
+          const {action, slot} = JSON.parse(options.body);
+          if (action === 'run') assert.equal(slot, 7);
           return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
-            slot:6, jobs:[], submitted:5})};
+            slot:7, jobs:[], submitted:7})};
         };
         assert.equal((await run(input)).status, 'already_submitted');
         form.reset = () => {};

@@ -4,7 +4,7 @@ const byId = id => document.getElementById(id);
 const form = byId('proposal');
 const error = document.querySelector('[role=alert]');
 const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-form'), propose_job: form};
-let registration, policy, slot;
+let registration, policy;
 let pendingPrefix;
 const pendingHere = new Map();
 let timer, active = false, queue = Promise.resolve();
@@ -26,7 +26,7 @@ function unregisterTools() {
 
 function clear() {
   active = false;
-  policy = slot = undefined;
+  policy = undefined;
   unregisterTools();
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
   byId('view').hidden = true;
@@ -63,16 +63,16 @@ async function runJob({agent, prompt, minutes}, signal) {
   return {id: state.submitted, status: 'already_submitted'};
 }
 
-function rememberSlot(key) {
+function pendingSlot(key) {
   let id = pendingHere.get(key);
-  try {
-    id ??= localStorage.getItem(key) ?? slot;
-    localStorage.setItem(key, id);
-  } catch {
-    id ??= slot;
-    pendingHere.set(key, id);
-  }
+  try { id ??= localStorage.getItem(key); } catch { /* Use this tab. */ }
   return id;
+}
+
+function hasPending() {
+  if (pendingHere.size) return true;
+  try { return Object.keys(localStorage).some(k => k.startsWith(pendingPrefix)); }
+  catch { return false; }
 }
 
 function forgetSlot(key, id) {
@@ -164,12 +164,21 @@ async function request(payload, signal, start) {
   signal?.throwIfAborted();
   if (payload.action !== 'run') return send(payload, signal, start);
   const data = new TextEncoder().encode(JSON.stringify([payload.agent, payload.minutes, payload.prompt.trim()]));
-  const key = pendingPrefix + new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join('.');
+  const prefix = pendingPrefix;
+  const key = prefix + new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join('.');
   if (!navigator.locks) throw Error('Run on PC requires a browser with Web Locks.');
-  return navigator.locks.request(key, {ifAvailable: true}, lock => {
+  return navigator.locks.request('dot-run', {ifAvailable: true}, async lock => {
     if (!lock) throw Error('Already in progress in another tab. Check Jobs.');
     signal?.throwIfAborted();
-    payload.slot = rememberSlot(key);
+    payload.slot = pendingSlot(key);
+    if (payload.slot == null) {
+      const latest = await send({action: 'read'}, signal);
+      signal?.throwIfAborted();
+      if (!policy || prefix !== pendingPrefix) throw Error('Pairing changed. Check Jobs.');
+      if (!latest.remaining) throw Error('Daily limit reached. Only retry an unconfirmed request.');
+      payload.slot = latest.slot;
+      try { localStorage.setItem(key, payload.slot); } catch { pendingHere.set(key, payload.slot); }
+    }
     return send(payload, signal, start, key);
   });
 }
@@ -208,7 +217,6 @@ async function send(payload, signal, start, key) {
     byId('code').textContent = '';
     byId('view').hidden = false;
     policy = data.auto;
-    slot = data.slot;
     if (policy) pendingPrefix = 'dot-unconfirmed-' + data.until + '-';
     const max = policy?.minutes ?? 60;
     const limit = form.elements.minutes;
@@ -229,13 +237,15 @@ async function send(payload, signal, start, key) {
     const routes = Object.keys(data.routes);
     agent.replaceChildren(...routes.map(id => new Option(id + (data.routes[id].online ? '' : ' (offline)'), id)));
     if (routes.includes(prior)) agent.value = prior;
-    form.hidden = !data.remaining || !routes.length;
     if (data.proposals && !data.remaining && !data.persistent) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
     await register(data.proposals);
     if (key) {
       signal?.throwIfAborted();
       forgetSlot(key, payload.slot);
     }
+    const retryOnly = policy && !data.remaining && hasPending();
+    form.hidden = (!data.remaining && !retryOnly) || !routes.length;
+    if (retryOnly) byId('send-job').textContent = 'Confirm a prior request';
     return data;
   } finally {
     timer = setTimeout(refresh, active ? 10000 : 4000);
