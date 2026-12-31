@@ -444,6 +444,19 @@ def test_hub_cancel_before_send(monkeypatch):
     assert paths == expected
 
 
+def test_hub_failed_cleanup_before_send_is_not_a_running_job(monkeypatch):
+    def call(host, key, path, payload=None):
+        assert not path.endswith("/send")
+        if path.endswith("/interrupt"):
+            raise TimeoutError
+        return dict(id="id", machine_id="vm")
+    monkeypatch.setattr(worker, "call", call)
+    stops, result = iter([False, True]), {}
+    status = worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: next(stops),
+                           result, time.monotonic() + 5)
+    assert status == "cancelled" and "No prompt sent" in result["output"]
+
+
 @pytest.mark.parametrize("preflight", [True, False])
 def test_hub_requires_session_identity_on_poll(monkeypatch, preflight):
     session = {"id": "id", "machine_id": "vm"}

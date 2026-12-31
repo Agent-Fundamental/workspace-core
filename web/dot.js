@@ -80,7 +80,10 @@ async function request(payload, start) {
     }
     const data = await reply.json();
     error.textContent = '';
-    if (start && !data.code) return;
+    if (start && !data.code) {
+      active = true;
+      return;
+    }
     if (data.code) {
       byId('status').textContent = 'Enter this code in Work > Dot within 5 minutes. Never enter an owner key here.';
       byId('code').textContent = data.code;

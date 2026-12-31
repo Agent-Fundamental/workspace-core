@@ -113,7 +113,9 @@ def bridge(config, job, beat, result, deadline):
             except StopUnconfirmed:
                 raise
             except Exception as exc:
-                raise StopUnconfirmed("Cannot confirm CC Hub stop") from exc
+                if sent:
+                    raise StopUnconfirmed("Cannot confirm CC Hub stop") from exc
+                result["output"] += "\nNo prompt sent. Check the empty session in CC Hub."
 
 
 def receive(raw, result):
