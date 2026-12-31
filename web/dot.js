@@ -4,7 +4,8 @@ const byId = id => document.getElementById(id);
 const form = document.querySelector('form');
 const error = document.querySelector('[role=alert]');
 const manager = [document.modelContext, window.toolManager, navigator.modelContext].find(m => m?.registerTool);
-let timer, active = false, registered = false, queue = Promise.resolve();
+const registered = new Set();
+let timer, active = false, queue = Promise.resolve();
 
 function clear() {
   active = false;
@@ -14,9 +15,9 @@ function clear() {
 }
 
 async function register(proposals) {
-  if (registered || !manager?.registerTool) return;
-  registered = true;
-  const add = (name, description, properties, run) => {
+  if (!manager?.registerTool) return;
+  const add = async (name, description, properties, run) => {
+    if (registered.has(name)) return;
     const inputSchema = {type: 'object', properties, required: Object.keys(properties), additionalProperties: false};
     const execute = async args => {
       const value = await run(args);
@@ -24,9 +25,11 @@ async function register(proposals) {
       if (manager === document.modelContext || manager === window.toolManager) return value;
       return {content: [{type: 'text', text: JSON.stringify(value)}]};
     };
-    return manager === window.toolManager
-      ? manager.registerTool({name, naturalLanguageProperties: {description, inputSchema}, execute})
-      : manager.registerTool({name, description, inputSchema, execute});
+    const spec = {description, inputSchema};
+    await manager.registerTool(manager === window.toolManager
+      ? {name, naturalLanguageProperties: spec, execute}
+      : {name, ...spec, execute});
+    registered.add(name);
   };
   try {
     await add('list_jobs', 'Read project status, routes and budget. Only your proposals include prompts and results.',

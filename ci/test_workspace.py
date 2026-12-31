@@ -474,9 +474,9 @@ def test_hub_rechecks_before_interrupt(monkeypatch):
     assert "https://" not in result["output"]
 
 
-@pytest.mark.parametrize("recovered", [True, False])
-def test_hub_stop_timeout(monkeypatch, recovered):
-    session = dict(id="id", machine_id="vm")
+@pytest.mark.parametrize("outcome", ["recovered", "timeout", "running", "background", "finish-lost"])
+def test_hub_stop_timeout(monkeypatch, outcome):
+    session = dict(id="id", machine_id="vm", status="idle")
     job = dict(JOB, target="hub", agent="claude", lease="test")
     sent, paths = [], []
     now = 0
@@ -484,18 +484,30 @@ def test_hub_stop_timeout(monkeypatch, recovered):
         nonlocal now
         if path == "/worker":
             sent.append(payload)
+            if payload["action"] == "finish" and outcome == "finish-lost":
+                raise OSError
             return {"job": job, "stop": False}
         paths.append(path)
         if path.endswith("/send"):
             now = 121
-        if path.endswith("/id") and now and (not recovered or paths.count(path) == 2):
+        if path.endswith("/id") and now and (outcome == "timeout" or paths.count(path) == 2):
             raise TimeoutError
+        if path.endswith("/id") and "/api/sessions/id/interrupt" in paths:
+            return dict(session, status="idle" if outcome in ("recovered", "background") else "running",
+                        bg=outcome == "background")
         return session
     monkeypatch.setattr(worker, "call", call)
     monkeypatch.setattr(worker.time, "monotonic", lambda: now)
-    worker.once(dict(role="hub-api", url="https://desk.example.org", key="test",
-                     machine="vm", models={}, hub_token="test"))
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    config = dict(role="hub-api", url="https://desk.example.org", key="test",
+                  machine="vm", models={}, hub_token="test")
+    recovered = outcome == "recovered"
+    if recovered:
+        assert worker.once(config)
+    else:
+        with pytest.raises(SystemExit, match="Stop unconfirmed"):
+            worker.once(config)
     assert sent[-1]["status"] == ("cancelled" if recovered else "failed")
-    assert ("/api/sessions/id/interrupt" in paths) == recovered
+    assert ("/api/sessions/id/interrupt" in paths) == (outcome != "timeout")
     assert ("Stop unconfirmed" in sent[-1]["output"]) != recovered
-    assert ("https://cc.khoindq.com/#/s/id" in sent[-1]["output"]) == recovered
+    assert ("https://cc.khoindq.com/#/s/id" in sent[-1]["output"]) == (outcome != "timeout")

@@ -39,6 +39,10 @@ def call(host, token, path, payload=None):
         conn.close()
 
 
+class StopUnconfirmed(ValueError):
+    pass
+
+
 def bridge(config, job, beat, result, deadline):
     machine = config["machine"]
     if not re.fullmatch(r"[\w-]{1,128}", machine, re.ASCII):
@@ -56,6 +60,7 @@ def bridge(config, job, beat, result, deadline):
         raise ValueError("Unrecognized CC Hub session")
     path = "/" + sid
     interrupt = True
+    sent = False
     def verified_state(retry=False):
         nonlocal interrupt
         previous = result.get("output", "")
@@ -68,6 +73,8 @@ def bridge(config, job, beat, result, deadline):
             state = hub(path)
         if str(state.get("machine_id", "")) != machine or state.get("id") != sid:
             interrupt = False
+            if sent:
+                raise StopUnconfirmed("CC Hub session changed")
             raise ValueError("CC Hub session changed")
         result["output"] = previous
         return state
@@ -76,6 +83,7 @@ def bridge(config, job, beat, result, deadline):
     try:
         if stopped():
             return "cancelled"
+        sent = True
         hub(path + "/send", dict(text=job["prompt"], file_ids=[], queue=False, voice=False))
         while time.monotonic() < deadline:
             if stopped():
@@ -98,9 +106,14 @@ def bridge(config, job, beat, result, deadline):
             try:
                 verified_state(retry=True)
                 hub(path + "/interrupt", {})
-            except Exception:
-                result["output"] += "\nStop unconfirmed. Check the session in CC Hub."
+                if sent:
+                    state = verified_state(retry=True)
+                    if state.get("status") not in ("idle", "ended", "error") or state.get("bg"):
+                        raise StopUnconfirmed("CC Hub session still active")
+            except StopUnconfirmed:
                 raise
+            except Exception as exc:
+                raise StopUnconfirmed("Cannot confirm CC Hub stop") from exc
 
 
 def receive(raw, result):
@@ -257,8 +270,12 @@ def once(config):
     def beat():
         return send(action="beat", **{k: v for k, v in result.items() if k != "usage"})["stop"] is not False
     deadline = time.monotonic() + 60 * job["minutes"]
+    halt = False
     try:
         status = (bridge if role == "hub-api" else execute)(config, job, beat, result, deadline)
+    except StopUnconfirmed:
+        result["output"] += "\nStop unconfirmed. Check the session in CC Hub."
+        status, halt = "failed", True
     except Exception:
         status = "failed"
     if time.monotonic() >= deadline and not (role == "hub-api" and status == "failed"):
@@ -267,7 +284,11 @@ def once(config):
         result["output"] = "Check worker login, model and project configuration."
     if job.get("usage_version") != 1:
         result.pop("usage", None)
-    send(action="finish", status=status, **result)
+    try:
+        send(action="finish", status=status, **result)
+    finally:
+        if halt:
+            raise SystemExit("Stop unconfirmed. Check the CC Hub session before restarting the bridge.") from None
     print(job["id"], status, flush=True)
     return True
 

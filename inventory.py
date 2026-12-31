@@ -26,6 +26,10 @@ _NEXT = {
 }
 
 
+class Unavailable(ValueError):
+    pass
+
+
 def _require(condition):
     if not condition:
         raise ValueError(_INVALID)
@@ -144,8 +148,10 @@ def _errors():
         raise ValueError(_INVALID) from None
     except (TypeError, KeyError, RecursionError):
         raise ValueError(_INVALID) from None
+    except FileNotFoundError:
+        raise ValueError(_INVALID) from None
     except (OSError, sqlite3.Error):
-        raise ValueError(_UNAVAILABLE) from None
+        raise Unavailable(_UNAVAILABLE) from None
 
 
 def request(root: Path, db: sqlite3.Connection, payload: dict, projects: set[str]):

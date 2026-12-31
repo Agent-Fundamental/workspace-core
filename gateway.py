@@ -176,6 +176,8 @@ def create():
             return response(result)
         except PermissionError:
             return response({}, 403)
+        except desk.inventory.Unavailable:
+            return response({"error": "Notes temporarily unavailable."}, 503)
         except desk.Conflict as exc:
             return response({"error": str(exc), "busy": isinstance(exc, desk.Busy)}, 409)
         except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
