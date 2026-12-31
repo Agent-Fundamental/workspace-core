@@ -69,7 +69,9 @@ def projects():
 
 def pc_git_env():
     # Inherited repository overrides such as GIT_DIR take precedence over git -C.
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    return env
 
 
 def snapshot(repo, root, target=None, *, branch="main", source_ref=None, checkpoint=None):

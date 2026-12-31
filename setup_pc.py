@@ -55,6 +55,9 @@ def project_fetch(repo, name, branch):
         raise ValueError("Invalid project directory.")
     git = ["git", "-C", repo]
     env = runner.pc_git_env()
+    top = subprocess.check_output([*git, "rev-parse", "--show-toplevel"], env=env, stderr=subprocess.DEVNULL, timeout=5)
+    if top != os.fsencode(repo) + b"\n":
+        raise ValueError("Unexpected project root.")
     origin = subprocess.check_output([*git, "remote", "get-url", "origin"], env=env, stderr=subprocess.DEVNULL, timeout=5)
     if managed:
         if origin.strip() != public_url(name).encode():

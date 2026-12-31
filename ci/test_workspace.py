@@ -218,6 +218,8 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
     monkeypatch.setattr(worker.runner, "command", lambda job: (["sh", "-c", read_version], ""))
     snapshot = worker.runner.snapshot
     def concurrent_fetch(*args, **kwargs):
+        if not managed:
+            git("-C", repo, "replace", "origin/" + branch, original)
         git("-C", repo, "update-ref", "refs/remotes/origin/" + branch, original)
         return snapshot(*args, **kwargs)
     monkeypatch.setattr(worker.runner, "snapshot", concurrent_fetch)
@@ -241,6 +243,10 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
     if managed:
         git("-C", repo, "remote", "set-url", "origin", (home / "offline").as_uri())
         assert run(4)[0] == "failed"
+    else:
+        (repo / "nested/.git").mkdir(parents=True)
+        with pytest.raises((ValueError, subprocess.CalledProcessError)):
+            setup_pc.project_fetch(repo / "nested", "example", branch)
 
 
 def test_pc_cancel_during_fetch(tmp_path, monkeypatch):
