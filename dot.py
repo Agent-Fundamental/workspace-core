@@ -77,9 +77,11 @@ class Access:
                 state = json.loads(saved)
                 if time.time() < state["until"]:
                     return state
-                with dispatch._transaction(db):
-                    db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1 AND instance=? AND state=?",
-                               (self.instance, saved))
+                nested = db.in_transaction
+                db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1 AND instance=? AND state=?",
+                           (self.instance, saved))
+                if not nested:
+                    db.commit()
         return self.active
 
     @staticmethod
@@ -118,12 +120,19 @@ class Access:
                     return {"code": guest[:48]}
                 if data["action"] not in ("read", "propose", "run", "confirm") or not self.matches(current, guest):
                     raise PermissionError
-            return self._request(db, root, enabled, data, guest)
+            result = self._request(db, root, enabled, data, guest, current is not None)
+            if result is None:
+                if guest is not None:
+                    raise PermissionError
+                raise ValueError("Expired")
+            return result
 
-    def _request(self, db, root, enabled, data, guest):
+    def _request(self, db, root, enabled, data, guest, was_active):
         with dispatch._transaction(db) as timestamp:
             now = time.monotonic()
             session = self.session(db, now)
+            if was_active and not session and (guest is not None or data["action"] != "read"):
+                return None  # Commit expiry before reporting denied access.
             if session is self.active and session:
                 session = deepcopy(session)
             action = data["action"]

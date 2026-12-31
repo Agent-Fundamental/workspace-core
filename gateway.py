@@ -98,7 +98,7 @@ def create():
             with closing(desk.connect()) as db:
                 access.stored(db)
             return True
-        except (dot.Replaced, sqlite3.Error):
+        except (dot.Replaced, sqlite3.Error, ValueError, OSError):
             return False
 
     def start_guest(token):

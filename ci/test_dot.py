@@ -248,6 +248,7 @@ def test_paired_reload_retries_first_read():
           return {ok:true, json:async () => ({...state, grant:'new', auto:{agent:'codex', minutes:5}, slot:8})};
         };
         await assert.rejects(run(input), /Pairing changed/);
+        assert.equal(page.sessionStorage[stored], undefined);
         page.clear();
         assert.equal(el('view').hidden, true);
         settled = true;
@@ -403,10 +404,12 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         assert replay["remaining"] == 7 and replay["submitted"] == job["slot"]
         assert len(replay["jobs"]) == 8 and all(j["id"] != job["slot"] for j in replay["jobs"])
         assert db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 9
-        now = state["until"]
+        now = state["until"] - 1
+        monkeypatch.setattr(dot.time, "time", lambda: now + int(db.in_transaction))
         with pytest.raises(PermissionError):
             request(dict(action="read"))
-        now -= 1
+        assert not db.execute("SELECT state FROM dot_pair").fetchone()[0]
+        monkeypatch.setattr(dot.time, "time", lambda: now)
         access = dot.Access(db)
         with pytest.raises(PermissionError):
             request(dict(action="read"))
