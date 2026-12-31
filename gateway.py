@@ -87,15 +87,14 @@ def create():
     desk.LOCAL.mkdir(mode=0o700, parents=True, exist_ok=True)
     if desk.LOCAL.resolve() != desk.LOCAL or (desk.LOCAL / "drafts.sqlite3").is_symlink():
         raise ValueError("Use a private data volume without symlinks.")
-    access = dot.Access(json.dumps([origin, keys], sort_keys=True))
-    with closing(desk.connect()) as db, db:
+    with closing(desk.connect()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
         dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
-        access.session(db, time.monotonic())
+        access = dot.Access(db, json.dumps([origin, keys], sort_keys=True))
     sessions = {}
 
     def start_guest(token):
-        with closing(desk.connect()) as db, db:
+        with closing(desk.connect()) as db:
             return access.start(token, db)
 
     def companion(data, guest):

@@ -44,26 +44,29 @@ def routes(snapshot, project):
 
 
 class Access:
-    def __init__(self, binding=""):
+    def __init__(self, db, binding=""):
         self.lock = threading.Lock()
         self.key = secrets.token_bytes(32)
         self.binding = digest(binding)
         self.used = {}
         self.active = None
+        with dispatch._transaction(db):
+            db.execute("CREATE TABLE IF NOT EXISTS dot_pair (slot INTEGER PRIMARY KEY, binding TEXT, state TEXT)")
+            db.execute("""INSERT INTO dot_pair VALUES (1, ?, NULL) ON CONFLICT(slot) DO UPDATE
+                          SET binding=excluded.binding, state=NULL WHERE binding<>excluded.binding""", (self.binding,))
 
     def session(self, db, now):
         self.used = {code: expiry for code, expiry in self.used.items() if expiry > now}
         if self.active and self.active["expires"] <= now:
             self.active = None
         if db is not None:
-            db.execute("CREATE TABLE IF NOT EXISTS dot_pair (slot INTEGER PRIMARY KEY, binding TEXT, state TEXT)")
-            row = db.execute("SELECT binding, state FROM dot_pair WHERE slot=1").fetchone()
-            if row and row[0] == self.binding:
-                state = json.loads(row[1])
+            binding, saved = db.execute("SELECT binding, state FROM dot_pair WHERE slot=1").fetchone()
+            if binding != self.binding:
+                raise PermissionError
+            if saved:
+                state = json.loads(saved)
                 if time.time() < state["until"]:
                     return state
-            if row:
-                db.execute("DELETE FROM dot_pair")
         return self.active
 
     @staticmethod
@@ -94,20 +97,28 @@ class Access:
             return token, {"code": token[:48]}
 
     def request(self, db, root, enabled, data, guest=None):
-        with self.lock, dispatch._transaction(db) as timestamp:
+        with self.lock:
+            if guest is not None:
+                now = time.monotonic()
+                if data["action"] == "read" and self.pending(guest, now):
+                    return {"code": guest[:48]}
+                if data["action"] not in ("read", "propose", "run") or not guest or not self.matches(self.session(db, now), guest):
+                    raise PermissionError
+            return self._request(db, root, enabled, data, guest)
+
+    def _request(self, db, root, enabled, data, guest):
+        with dispatch._transaction(db) as timestamp:
             now = time.monotonic()
             session = self.session(db, now)
             action = data["action"]
             if guest is not None:
-                if action == "read" and self.pending(guest, now):
-                    return {"code": guest[:48]}
-                if not self.matches(session, guest) or action not in ("read", "propose", "run"):
+                if not self.matches(session, guest):
                     raise PermissionError
             elif action == "revoke":
                 dispatch._fields(data, {"action", "id"})
                 if session and data["id"] != session["id"]:
                     raise ValueError("Pairing changed")
-                db.execute("DELETE FROM dot_pair")
+                db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
                 self.active = None
                 return {}
             elif action not in ("link", "read", "approve", "reject"):
@@ -207,7 +218,7 @@ class Access:
 
             if action != "read":
                 if session["persistent"]:
-                    db.execute("INSERT OR REPLACE INTO dot_pair VALUES (1,?,?)", (self.binding, json.dumps(session)))
+                    db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
                 else:
                     self.active = session
             visible = []

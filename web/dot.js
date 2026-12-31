@@ -47,7 +47,7 @@ async function propose({agent, prompt, minutes}, signal) {
 }
 
 async function runJob({agent, prompt, minutes}, signal) {
-  const state = await update({action: 'run', agent, prompt, minutes, slot}, signal);
+  const state = await update({action: 'run', agent, prompt, minutes}, signal);
   return state.jobs.find(job => job.id === state.submitted);
 }
 
@@ -131,6 +131,7 @@ function update(payload = {action: 'read'}, signal, start = false) {
 
 async function request(payload, signal, start) {
   signal?.throwIfAborted();
+  if (payload.action === 'run') payload.slot = slot;
   clearTimeout(timer);
   try {
     const reply = await fetch(start ? '/dot/start' : '/dot/api', {
@@ -203,11 +204,14 @@ function showError(e) {
 const submitting = new WeakSet();
 function submit(event, run) {
   event.preventDefault();
-  if (!event.agentInvoked) return run().catch(showError);
   const target = event.currentTarget;
   if (submitting.has(target)) {
     event.respondWith?.(Promise.resolve({error: 'Already in progress.'}));
     return;
+  }
+  if (!event.agentInvoked) {
+    submitting.add(target);
+    return run().catch(showError).finally(() => submitting.delete(target));
   }
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, registration.controller.signal]);

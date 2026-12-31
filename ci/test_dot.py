@@ -163,6 +163,22 @@ def test_paired_reload_retries_first_read():
         };
         const job = await propose({agent:'codex', prompt:'test', minutes:1});
         assert.equal(job.status, 'pending');
+        let run, next = 1;
+        document.modelContext = {registerTool({name, execute, annotations, inputSchema}) {
+          if (name !== 'run_job') return;
+          assert.equal(annotations.readOnlyHint, false);
+          assert.equal(inputSchema.properties.minutes.maximum, 5);
+          run = execute;
+        }};
+        page.fetch = async (url, options) => {
+          const {action, slot} = JSON.parse(options.body);
+          if (action === 'run') assert.equal(slot, next++);
+          return {ok:true, json:async () => ({...state, slot:next, auto:{agent:'codex', minutes:5},
+            jobs:[{id:slot, status:'queued'}], submitted:slot})};
+        };
+        await page.update();
+        const jobs = await Promise.all(['one', 'two'].map(prompt => run({agent:'codex', minutes:2, prompt})));
+        assert.deepEqual(jobs.map(j => j.id), [1, 2]);
         settled = true;
       });
       setImmediate(() => {
@@ -177,7 +193,7 @@ def test_legacy_note_checked_on_every_read(tmp_path):
         note = inventory.request(tmp_path, db, dict(action="propose", title="Style", body="Concise",
                                  kind="profile", project="", source="Author"), set())["item"]
         inventory.request(tmp_path, db, dict(action="approve", id=note["id"], rev=1), set())
-        access = dot.Access()
+        access = dot.Access(db)
         token, code = access.start(None)
         link = dict(action="link", project="scratch", proposals=False, notes=[note["id"]], **code)
         access.request(db, tmp_path, set(), link)
@@ -244,7 +260,7 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
     monkeypatch.setattr(dot.time, "time", lambda: now)
     monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
     with closing(sqlite3.connect(":memory:")) as db:
-        access = dot.Access()
+        access = dot.Access(db)
         token, code = access.start(None, db)
 
         def request(data, guest=token):
@@ -260,8 +276,14 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         assert state["until"] == now + 30 * dispatch.DAY
         row = db.execute("SELECT state FROM dot_pair").fetchone()[0]
         assert token not in row and code["code"] not in row
-        access = dot.Access()
+        access = dot.Access(db)
         state = request(dict(action="read"))
+        queries = []
+        db.set_trace_callback(queries.append)
+        with pytest.raises(PermissionError):
+            request(dict(action="read"), "0" * 72)
+        db.set_trace_callback(None)
+        assert all(q.startswith("SELECT ") for q in queries)
         assert list(state["routes"]) == ["codex"] and not state["context"]
         job = dict(action="run", agent="codex", minutes=5, prompt="Test", slot=state["slot"])
         with pytest.raises(PermissionError):
@@ -277,7 +299,7 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
         state = request(job)
         assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
-        access = dot.Access()
+        access = dot.Access(db)
         assert request(job) == state
         with pytest.raises(ValueError):
             request(dict(job, prompt="Changed"))
@@ -300,7 +322,7 @@ def test_persistent_manual_review_and_rotation(tmp_path, monkeypatch):
     now = int(dot.time.time())
     monkeypatch.setattr(dot.time, "time", lambda: now)
     with closing(sqlite3.connect(":memory:")) as db:
-        access = dot.Access("first")
+        access = dot.Access(db, "first")
         token, code = access.start(None, db)
         link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True, **code)
         access.request(db, tmp_path, {"pc"}, link)
@@ -310,18 +332,23 @@ def test_persistent_manual_review_and_rotation(tmp_path, monkeypatch):
         state = access.request(db, tmp_path, {"pc"}, proposal, token)
         assert state["jobs"][0]["status"] == "pending"
         now += 1800
-        access = dot.Access("first")
+        access = dot.Access(db, "first")
         with pytest.raises(ValueError):
             access.request(db, tmp_path, {"pc"}, dict(action="approve", id=state["submitted"]))
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
-        assert not dot.Access("second").request(db, tmp_path, {"pc"}, dict(action="read"))
-        assert not access.request(db, tmp_path, {"pc"}, dict(action="read"))
+        new = dot.Access(db, "second")
+        assert not new.request(db, tmp_path, {"pc"}, dict(action="read"))
+        fresh, code = new.start(None, db)
+        new.request(db, tmp_path, {"pc"}, dict(link, **code))
+        with pytest.raises(PermissionError):
+            access.start(token, db)
+        assert new.start(fresh, db) == (fresh, {})
 
 
 @pytest.mark.parametrize("agent,target", [("codex", "pc"), ("gemini", "pc"), ("claude", "hub")])
 def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     def request(action, guest=None, **data):
         return access.request(db, tmp_path, {"pc", "hub"}, dict(action=action, **data), guest)
@@ -386,7 +413,7 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
 
 def test_approval_rechecks_route_before_commit(tmp_path, monkeypatch):
     with closing(sqlite3.connect(":memory:")) as db:
-        access = dot.Access()
+        access = dot.Access(db)
         token, pairing = access.start(None)
         def request(action, guest=None, **data):
             return access.request(db, tmp_path, {"pc"}, dict(action=action, **data), guest)
@@ -406,8 +433,8 @@ def test_approval_rechecks_route_before_commit(tmp_path, monkeypatch):
 
 
 def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
-    access = dot.Access()
     db = sqlite3.connect(":memory:")
+    access = dot.Access(db)
     token, pairing = access.start(None)
     for _ in range(130):
         access.start(None)
@@ -434,7 +461,7 @@ def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
 
 def test_read_only_without_workers(tmp_path):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     link = dict(action="link", project="scratch", notes=[], proposals=False, **pairing)
     with pytest.raises(ValueError):
@@ -446,7 +473,7 @@ def test_read_only_without_workers(tmp_path):
 
 def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     for i in range(51):
         key = f"{i:032x}"
@@ -466,7 +493,7 @@ def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
 
 def test_expiry_and_offline(tmp_path, monkeypatch):
     db = sqlite3.connect(":memory:")
-    access = dot.Access()
+    access = dot.Access(db)
     token, pairing = access.start(None)
     def request(action, guest=None, **data):
         return access.request(db, tmp_path, {"pc", "hub"}, dict(action=action, **data), guest)
