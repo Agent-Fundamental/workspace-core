@@ -54,7 +54,7 @@ For manual startup, run `python3 setup_pc.py --add workspace`, then `python3 wor
 
 Before each project job, the PC worker fetches the configured branch from origin into a worker-specific ref. Managed Workspace Core installations using the old bootstrap branch now follow main. Custom checkouts keep their existing remote-tracking refs. The worker copies the fetched revision and leaves the working tree and local commits alone. Successful results end with `Snapshot` and the short commit ID. Scratch and Hub jobs skip Git.
 
-Fetch runs inside the job time limit. For private projects, configure noninteractive access through Git or SSH on the PC. The worker ignores inherited `GIT_*` overrides except `GIT_ALLOW_PROTOCOL` and `GIT_PROTOCOL_FROM_USER`. If refresh fails, the job stops before model use and the reserved minutes still count. Review project contents before granting automatic access to future revisions. File filters cannot detect every secret.
+Fetch runs inside the job time limit. For private projects, configure noninteractive access through Git or SSH on the PC. The worker clears repository path overrides like `GIT_DIR` and preserves Git configuration and transport restrictions. If refresh fails, the job stops before model use and the reserved minutes still count. Review project contents before granting automatic access to future revisions. File filters cannot detect every secret.
 
 Updating a project does not upgrade the worker program. To upgrade an already configured WSL worker, stop it while idle and run `python3 setup_pc.py --startup on && python3 worker.py pc` from the new worker checkout.
 

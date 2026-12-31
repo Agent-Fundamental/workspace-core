@@ -29,8 +29,7 @@ def register(config, name, repo, branch="main"):
     if not modes.NAME.fullmatch(name) or name == "scratch" or delivery.PRIVATE.search(name):
         raise ValueError("Invalid project name.")
     repo = repo.expanduser().absolute()
-    if repo.resolve() != repo or not (repo / ".git").is_dir() or (repo / ".git").is_symlink():
-        raise ValueError("Use a standalone personal Git checkout without symlinks.")
+    branch, _ = project_fetch(repo, name, branch)
     projects = config["projects"]
     if projects.get(name, str(repo)) != str(repo) or len(projects.keys() | {name}) > 127:
         raise ValueError("Project name already used or project limit reached.")
@@ -58,6 +57,11 @@ def project_fetch(repo, name, branch):
     top = subprocess.check_output([*git, "rev-parse", "--show-toplevel"], env=env, stderr=subprocess.DEVNULL, timeout=5)
     if top != os.fsencode(repo) + b"\n":
         raise ValueError("Unexpected project root.")
+    if gitdir.is_file():
+        linked = subprocess.check_output([*git, "worktree", "list", "--porcelain", "-z"],
+                                         env=env, stderr=subprocess.DEVNULL, timeout=5)
+        if b"worktree " + os.fsencode(repo) not in linked.split(b"\0"):
+            raise ValueError("Unregistered project worktree.")
     origin = subprocess.check_output([*git, "remote", "get-url", "origin"], env=env, stderr=subprocess.DEVNULL, timeout=5)
     if managed:
         if origin.strip() != public_url(name).encode():

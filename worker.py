@@ -269,7 +269,7 @@ def execute(config, job, beat, result, deadline):
                     if proc.wait(timeout=3) or not result["output"]:
                         return "failed"
                     if base:
-                        result["output"] = result["output"].rstrip() + "\n\nSnapshot " + base[:12]
+                        result["output"] = result["output"].rstrip() + "\n\n> Snapshot " + base[:12]
                     return "done"
                 pending += chunk
                 if len(pending) > 2_000_000:

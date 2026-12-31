@@ -211,8 +211,10 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
         repo = home / "linked"
     monkeypatch.setattr(setup_pc, "public_url", lambda name: upstream.as_uri())
     (repo / "version.md").write_text("local edit")
-    config = dict(projects={"workspace": str(repo)}, models={},
-                  branches={"workspace": "feat/workspace-core" if managed else branch})
+    config = dict(projects={}, models={})
+    setup_pc.register(config, "workspace", repo, branch)
+    if managed:
+        config["branches"]["workspace"] = "feat/workspace-core"
     monkeypatch.setattr(worker.runner, "MODELS", {})
     read_version = """printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\\n' "$(cat version.md)" """
     monkeypatch.setattr(worker.runner, "command", lambda job: (["sh", "-c", read_version], ""))
@@ -234,11 +236,13 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
 
     for index in (1, 2):
         new = commit(f"update {index}")
-        assert run(index) == ("done", f"update {index}\n\nSnapshot {new[:12]}")
+        assert run(index) == ("done", f"update {index}\n\n> Snapshot {new[:12]}")
         assert git("-C", repo, "rev-parse", "HEAD") == original
         assert (repo / "version.md").read_text() == "local edit"
     with monkeypatch.context() as restricted:
-        restricted.setenv("GIT_ALLOW_PROTOCOL", "https")
+        policy = home / "policy"
+        policy.write_text("[protocol \"file\"]\n\tallow = never\n")
+        restricted.setenv("GIT_CONFIG_GLOBAL", str(policy))
         assert run(5)[0] == "failed"
     upstream.rename(home / "offline")
     status, output = run(3)
@@ -282,7 +286,8 @@ def test_pc_redacts_before_output_limit():
     assert len(text) == 12022
     clipped = worker.safe_output(text, {})
     assert dispatch._text(clipped, 12000).endswith("Snapshot 0123456789ab")
-    footer = "\n\nSnapshot 0123456789ab"
+    footer = "\n\n> Snapshot 0123456789ab"
+    assert worker.safe_output("password:" + footer, {}).endswith(footer)
     line = "a" * len(footer) + "Bearer " + "x" * 12 + "\n"
     clipped = worker.safe_output(line.ljust(12000, ".") + footer, {})
     assert dispatch._text(clipped, 12000).endswith(footer)
