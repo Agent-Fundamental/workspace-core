@@ -67,7 +67,7 @@ def projects():
     return paths
 
 
-def snapshot(repo, root, target=None, *, branch="main"):
+def snapshot(repo, root, target=None, *, branch="main", checkpoint=None):
     if target and not ticket.valid_target(target):
         raise ValueError("Tệp nằm ngoài phạm vi cho phép.")
     base = ""
@@ -82,6 +82,8 @@ def snapshot(repo, root, target=None, *, branch="main"):
                 if path.is_symlink():
                     raise ValueError("Kho Git công ty có liên kết.")
         def git(*args):
+            if checkpoint:
+                checkpoint()
             env = ticket.work_environment(PROFILE / "cli") if ORG else None
             return subprocess.check_output(["git", "-C", repo, *args], env=env, stderr=subprocess.DEVNULL, timeout=10)
 
@@ -89,6 +91,8 @@ def snapshot(repo, root, target=None, *, branch="main"):
         tree = git("ls-tree", "-rlz", base, *(["--", target] if target else []))
         total = count = 0
         for entry in tree.split(b"\0"):
+            if checkpoint:
+                checkpoint()
             if not entry:
                 continue
             try:
@@ -123,7 +127,11 @@ def snapshot(repo, root, target=None, *, branch="main"):
                 dest.chmod(0o700)
         if target and tree and not (before / target).is_file():
             raise ValueError("Tệp này nằm ngoài phạm vi được phép.")
-    shutil.copytree(before, root / "files")
+    def copy(source, dest):
+        if checkpoint:
+            checkpoint()
+        return shutil.copy2(source, dest)
+    shutil.copytree(before, root / "files", copy_function=copy)
     return base
 
 

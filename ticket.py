@@ -41,6 +41,10 @@ def digest(name, base, original, updated):
     return hashlib.sha256(json.dumps(data).encode()).hexdigest()
 
 
+def sensitive(text):
+    return delivery.PRIVATE.search(text) or delivery.KEY_TEXT.search(text)
+
+
 def pull_request(job, root):
     repo = "Agent-Fundamental/" + REPOS[job["project"]]
     api = "repos/" + repo
@@ -48,7 +52,7 @@ def pull_request(job, root):
     read = delivery._api
     data = file_text(root / "files", name)
     original = file_text(root / "before", name)
-    if (not data or delivery.PRIVATE.search(data) or job.get("notes") or job["approval"] != "approved"
+    if (not data or sensitive(data) or sensitive(name) or job.get("notes") or job["approval"] != "approved"
             or job["digest"] != digest(name, base, original, data) or not re.fullmatch("[0-9a-f]{40}", base)):
         raise ValueError("Kiểm tra lại bản đã duyệt.")
     ref = api + "/git/ref/heads/"
@@ -136,7 +140,7 @@ def rendered(text, before):
 def check(text, before, name, gate):
     content = rendered(text, before)
     if (not text.strip() or content == before or len(content.encode()) > 16000
-            or delivery.PRIVATE.search(text) or "\0" in text):
+            or sensitive(text) or sensitive(name) or "\0" in text):
         return False, "Expected a changed, non-sensitive text file of at most 16 KB."
     try:
         if name.endswith(".py"):

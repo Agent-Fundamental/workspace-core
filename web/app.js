@@ -887,4 +887,4 @@ window.deskUI = {
     edited();
   }
 };
-initialize();
+document.addEventListener('DOMContentLoaded', initialize, {once: true});

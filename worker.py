@@ -99,6 +99,13 @@ def receive(raw, result):
         if text:
             result["output"] = (result["output"] + runner.clean(text) + "\n")[-12000:]
         if detail := runner.token_usage(usage):
+            if event.get("type") == "turn.completed" and "usage" in result:
+                previous = result["usage"]
+                for field, count in detail.items():
+                    prior = previous[field]
+                    detail[field] = None if prior is None or count is None else prior + count
+                if detail["input"] + detail["output"] >= 2**63:
+                    return
             result["tokens"] = detail["input"] + detail["output"]
             result["usage"] = detail
     except (ValueError, AttributeError, KeyError, TypeError):
@@ -112,7 +119,23 @@ def execute(config, job, beat, result, deadline):
     repo = None if project == "scratch" else Path(config["projects"][project]).expanduser()
     if repo and (not repo.is_absolute() or repo.resolve() != repo or not (repo / ".git").exists()):
         raise ValueError("Invalid local checkout")
-    runner.snapshot(repo, root, branch=config.get("branches", {}).get(project, "main"))
+    next_update = 0
+    class Stopped(Exception):
+        pass
+    def checkpoint():
+        nonlocal next_update
+        now = time.monotonic()
+        if now >= deadline:
+            raise Stopped
+        if now >= next_update:
+            if beat() or time.monotonic() >= deadline:
+                raise Stopped
+            next_update = time.monotonic() + 4
+    try:
+        checkpoint()
+        runner.snapshot(repo, root, branch=config.get("branches", {}).get(project, "main"), checkpoint=checkpoint)
+    except Stopped:
+        return "cancelled"
     agent = job["agent"]
     model = config["models"].get(agent, runner.modes.DEFAULTS[agent])
     if model and not re.fullmatch(r"[a-zA-Z0-9][\w.:/-]{0,99}", model):

@@ -28,7 +28,17 @@ try:
 except (OSError, yaml.YAMLError) as exc:
     sys.exit(f"FAIL contracts/rules.yml - {exc}")
 
-FROM_RE = re.compile(r"^[ \t]*FROM(?![ \t]+\S+[ \t]+import\b)[ \t]+(?:--platform=\S+[ \t]+)?['\"]?([^'\"\s#]+)", re.M | re.I)
+FROM_RE = re.compile(r"^[ \t]*FROM(?![ \t]+\S+[ \t]+import\b)[ \t]+(?:--platform=\S+[ \t]+)?"
+                     r"['\"]?([^'\"\s#]+)['\"]?(?:[ \t]+AS[ \t]+([\w.-]+))?", re.M | re.I)
+
+
+def docker_images(text):
+    stages = {"scratch"}
+    for image, alias in FROM_RE.findall(text):
+        if image.lower() not in stages:
+            yield image
+        if alias:
+            stages.add(alias.lower())
 
 
 def images(path, text):
@@ -36,7 +46,7 @@ def images(path, text):
     suffix = file.suffix.lower()
     if suffix not in (".yaml", ".yml") and file.name != "Kustomization":
         if suffix not in (".py", ".json", ".md", ".sql", ".sh"):
-            yield from FROM_RE.findall(text)
+            yield from docker_images(text)
         return
     try:
         nodes = list(yaml.compose_all(text, Loader=yaml.BaseLoader))
@@ -61,7 +71,7 @@ def images(path, text):
                 if not isinstance(value, yaml.ScalarNode):
                     continue
                 if key.value == "dockerfile_inline" or (key.value == "run" and "<<" in value.value):
-                    yield from FROM_RE.findall(value.value)
+                    yield from docker_images(value.value)
                 if key.value == "patch" and file.stem.lower() == "kustomization":
                     yield from images("patch.yaml", value.value)
 

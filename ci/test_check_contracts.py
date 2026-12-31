@@ -32,6 +32,10 @@ def test_x1_flags_latest_and_missing_tag():
 
 
 def test_x1_passes_pinned():
+    assert not _x1("FROM scratch AS base\nFROM base as build\nFROM BUILD", "Dockerfile")
+    assert not _x1("dockerfile_inline: |\n  FROM alpine:3 AS base\n  FROM base")
+    assert _x1("FROM base AS builder\nFROM builder", "Dockerfile")
+    assert _x1("image: scratch")
     for image in ("nginx:1.27.1", "registry.local:5000/app:1.2.3", "app@sha256:0123abcd"):
         assert not _x1(f"image: {image}")
         assert not _x1(f"FROM --platform=$TARGETPLATFORM {image} AS base", "Dockerfile")
