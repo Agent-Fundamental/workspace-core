@@ -148,7 +148,8 @@ def test_paired_reload_retries_first_read():
         assert.match((await duplicate).error, /in progress/);
         host.dispatchEvent(Object.assign(new Event('toolcancel'), {toolName:'propose_job'}));
         await assert.rejects(result, {name:'AbortError'});
-        const state = {routes:{}, jobs:[], budget:{}, proposals:true, remaining:8};
+        page.Option = function() {};
+        const state = {routes:{codex:{online:true}}, jobs:[], budget:{}, proposals:true, remaining:8};
         page.toolManager = toolManager;
         resume({ok:true, json:async () => state});
         await reading;
@@ -197,8 +198,7 @@ def test_paired_reload_retries_first_read():
         };
         await assert.rejects(run(input), /network/);
         page.fetch = async () => ({ok:true, json:async () => ({...state, remaining:0,
-          routes:{codex:{online:true}}, auto:{agent:'codex', minutes:5}, slot:4})});
-        page.Option = function() {};
+          routes:{}, auto:{agent:'codex', minutes:5}, slot:4})});
         await page.update();
         assert.equal(form.hidden, false);
         assert.match(el('send-job').textContent, /Confirm/);

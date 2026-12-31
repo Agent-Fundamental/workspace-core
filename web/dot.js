@@ -175,7 +175,7 @@ async function request(payload, signal, start) {
       const latest = await send({action: 'read'}, signal);
       signal?.throwIfAborted();
       if (!policy || prefix !== pendingPrefix) throw Error('Pairing changed. Check Jobs.');
-      if (!latest.remaining) throw Error('Daily limit reached. Only retry an unconfirmed request.');
+      if (!latest.remaining || !latest.routes[payload.agent]) throw Error('Only retry an unconfirmed request.');
       payload.slot = latest.slot;
       try { localStorage.setItem(key, payload.slot); } catch { pendingHere.set(key, payload.slot); }
     }
@@ -235,16 +235,18 @@ async function send(payload, signal, start, key) {
     const agent = form.elements.agent;
     const prior = agent.value;
     const routes = Object.keys(data.routes);
-    agent.replaceChildren(...routes.map(id => new Option(id + (data.routes[id].online ? '' : ' (offline)'), id)));
-    if (routes.includes(prior)) agent.value = prior;
     if (data.proposals && !data.remaining && !data.persistent) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
     await register(data.proposals);
     if (key) {
       signal?.throwIfAborted();
       forgetSlot(key, payload.slot);
     }
-    const retryOnly = policy && !data.remaining && hasPending();
-    form.hidden = (!data.remaining && !retryOnly) || !routes.length;
+    const unavailable = !data.remaining || !routes.length;
+    const retryOnly = policy && unavailable && hasPending();
+    if (retryOnly && !routes.length) routes.push(policy.agent);
+    agent.replaceChildren(...routes.map(id => new Option(id + (data.routes[id]?.online ? '' : ' (offline)'), id)));
+    if (routes.includes(prior)) agent.value = prior;
+    form.hidden = unavailable && !retryOnly;
     if (retryOnly) byId('send-job').textContent = 'Confirm a prior request';
     return data;
   } finally {
