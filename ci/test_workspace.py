@@ -274,6 +274,10 @@ def test_pc_redacts_before_output_limit():
     event = dict(type="item.completed", item=dict(type="agent_message", text=key + " " * 11970 + "ok"))
     worker.receive(json.dumps(event), result, {"key": key})
     assert key[-12:] not in result["output"] and result["output"].endswith("ok\n")
+    text = "a" * 65 + " " + "x." * 5966 + ".\n\nSnapshot 0123456789ab"
+    assert len(text) == 12022
+    clipped = worker.safe_output(text, {})
+    assert dispatch._text(clipped, 12000).endswith("Snapshot 0123456789ab")
 
 
 def test_codex_usage_counts_all_turns():

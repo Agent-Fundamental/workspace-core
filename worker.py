@@ -126,7 +126,11 @@ def safe_output(text, config):
     for key in ("key", "hub_token"):
         if config.get(key):
             text = text.replace(config[key], "[redacted]")
-    return dispatch.KEY_TEXT.sub("[redacted]", runner.clean(text))
+    text = dispatch.KEY_TEXT.sub("[redacted]", runner.clean(text))
+    # Clipping can turn a longer identifier into a key-shaped suffix.
+    if len(text) > 12000:
+        text = dispatch.KEY_TEXT.sub("[redacted]", runner.clean(text[-12000:]))
+    return text
 
 
 def receive(raw, result, config=None):
@@ -171,7 +175,7 @@ def refresh(repo, project, branch, checkpoint, deadline):
     ref = "refs/worktree/workspace-worker/" + hashlib.sha256(os.fsencode(Path.home())).hexdigest()[:24]
     cmd.append(f"+refs/heads/{branch}:{ref}")
     env = dict(runner.pc_git_env(), GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
-               GIT_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
+               SSH_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
     checkpoint()
     with subprocess.Popen(cmd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
@@ -296,7 +300,7 @@ def once(config):
     projects = ["scratch"] + (list(config["projects"]) if role == "pc" else [])
     def send(**payload):
         if "output" in payload:
-            payload["output"] = safe_output(payload["output"], config)[-12000:]
+            payload["output"] = safe_output(payload["output"], config)
         retries = 3 if payload["action"] == "finish" else 0
         for attempt in range(retries + 1):
             try:
