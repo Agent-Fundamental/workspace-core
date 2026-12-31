@@ -20,20 +20,75 @@ import inventory
 def test_registration_recovers_after_partial_failure():
     subprocess.run(["node", "-e", """
       const assert = require('node:assert/strict');
-      const calls = [], element = {};
-      const document = {getElementById: () => element, querySelector: () => element,
-        modelContext: {registerTool: async ({name}) => {
-          calls.push(name);
-          if (calls.length === 2) throw Error('temporary');
-        }}};
-      const page = {document, window:{}, navigator:{}, fetch: () => new Promise(() => {}), clearTimeout};
+      const calls = [], elements = {};
+      const el = id => elements[id] ??= {
+        hasAttribute(key) { return key in this; },
+        setAttribute(key, value) { this[key] = value; },
+        removeAttribute(key) { delete this[key]; },
+        reset() {}
+      };
+      const document = {getElementById: el, querySelector: el};
+      const page = {document, window:{}, navigator:{}, AbortController, fetch: () => new Promise(() => {}), clearTimeout};
       require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
       (async () => {
+        assert.equal(el('refresh-form').toolname, undefined);
+        await page.register(false);
+        assert.equal(el('refresh-form').toolname, 'list_jobs');
+        assert.equal(el('notes-form').toolname, 'read_context');
+        assert.equal(el('proposal').toolname, undefined);
         await page.register(true);
+        assert.equal(el('proposal').toolname, 'propose_job');
+        await page.register(false);
+        assert.equal(el('proposal').toolname, undefined);
+        const legacy = [];
+        let previous;
+        page.window.toolManager = {registerTool: async ({name, signal, naturalLanguageProperties}) => {
+          assert.equal(naturalLanguageProperties.outputSchema.type, 'object');
+          previous = signal;
+          legacy.push(name);
+        }};
         await page.register(true);
+        assert.deepEqual(legacy, ['list_jobs', 'read_context', 'propose_job']);
+        let signal;
+        document.modelContext = {registerTool: async ({name, annotations}, options) => {
+          signal = options.signal;
+          assert.equal(annotations.readOnlyHint, name !== 'propose_job');
+          calls.push(name);
+          if (calls.length === 2) throw Error('temporary');
+        }};
+        await page.register(true);
+        assert.equal(calls.length, 4);
         await page.register(true);
         assert.deepEqual(calls, ['list_jobs', 'read_context', 'read_context', 'propose_job']);
-        assert.equal(element.textContent, 'WebMCP ready');
+        assert.equal(previous.aborted, true);
+        assert.equal(el('tools').textContent, 'WebMCP ready');
+        assert.equal(el('refresh-form').toolname, undefined);
+        assert.equal(el('proposal').toolname, undefined);
+        const writable = signal;
+        await page.register(false);
+        assert.equal(writable.aborted, true);
+        assert.deepEqual(calls.slice(4), ['list_jobs', 'read_context']);
+        page.clear();
+        assert.equal(signal.aborted, true);
+        await page.register(false);
+        assert.equal(signal.aborted, false);
+        assert.deepEqual(calls.slice(6), ['list_jobs', 'read_context']);
+        delete document.modelContext;
+        delete page.window.toolManager;
+        const registered = new Set();
+        page.navigator.modelContext = {
+          registerTool({name}) {
+            if (registered.has(name)) throw Error('duplicate');
+            registered.add(name);
+          },
+          unregisterTool(name) { registered.delete(name); }
+        };
+        await page.register(true);
+        assert.equal(registered.size, 3);
+        await page.register(false);
+        assert.deepEqual([...registered], ['list_jobs', 'read_context']);
+        page.clear();
+        assert.equal(registered.size, 0);
       })().catch(e => { console.error(e); process.exitCode = 1; });
     """], check=True, timeout=10)
 
@@ -42,17 +97,77 @@ def test_registration_recovers_after_partial_failure():
 def test_paired_reload_retries_first_read():
     subprocess.run(["node", "-e", """
       const assert = require('node:assert/strict');
-      const paths = [], calls = [];
-      const document = {getElementById: () => ({}), querySelector: () => ({})};
-      const page = {document, window:{}, navigator:{}, clearTimeout, setTimeout: fn => calls.push(fn),
+      const paths = [], tools = [];
+      const elements = {};
+      const el = id => elements[id] ??= {
+        removeAttribute(key) { delete this[key]; },
+        hasAttribute(key) { return key in this; },
+        setAttribute(key, value) { this[key] = value; }
+      };
+      const form = el('proposal');
+      form.elements = {agent:{value:'codex', replaceChildren() {}}, prompt:{value:'cancel'}, minutes:{value:'1'}};
+      const document = {getElementById: el, querySelector: el};
+      let ready, propose;
+      const toolManager = {
+        registerTool({name, execute}) {
+          tools.push(name);
+          if (name === 'propose_job') propose = execute;
+        },
+        waitForToolsUntil(promise) { ready = promise; }
+      };
+      const page = {document, toolManager, navigator:{}, AbortController, AbortSignal, clearTimeout, setTimeout() {},
         fetch: async path => {
           paths.push(path);
-          return paths.length === 1 ? {ok:true, json:async () => ({})} : {status:503};
+          if (paths.length === 2) return {status:503};
+          return {ok:true, json:async () => path === '/dot/start' ? {} : {routes:{}, jobs:[], budget:{}, proposals:true}};
         }};
+      page.window = page;
       require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
+      let settled = false;
+      ready.then(async () => {
+        assert.deepEqual(tools, ['list_jobs', 'read_context', 'propose_job']);
+        let resume;
+        page.fetch = () => new Promise(resolve => { resume = resolve; });
+        const reading = page.update();
+        const controller = new AbortController();
+        const queued = propose({agent:'codex', prompt:'cancel', minutes:1}, {signal:controller.signal});
+        controller.abort();
+        await assert.rejects(queued, {name:'AbortError'});
+        delete page.toolManager;
+        const host = new EventTarget();
+        page.addEventListener = host.addEventListener.bind(host);
+        await page.register(true);
+        const target = new EventTarget();
+        target.getAttribute = key => form[key];
+        let result;
+        form.onsubmit({agentInvoked:true, currentTarget:target, preventDefault() {}, respondWith(p) { result = p; }});
+        let duplicate;
+        form.onsubmit({agentInvoked:true, currentTarget:target, preventDefault() {}, respondWith(p) { duplicate = p; }});
+        assert.match((await duplicate).error, /in progress/);
+        host.dispatchEvent(Object.assign(new Event('toolcancel'), {toolName:'propose_job'}));
+        await assert.rejects(result, {name:'AbortError'});
+        const state = {routes:{}, jobs:[], budget:{}, proposals:true};
+        page.toolManager = toolManager;
+        resume({ok:true, json:async () => state});
+        await reading;
+        const late = new AbortController();
+        page.fetch = async () => ({ok:true, json:async () => {
+          late.abort();
+          return {...state, jobs:[{status:'pending'}]};
+        }});
+        await assert.rejects(propose({agent:'codex', prompt:'late', minutes:1}, {signal:late.signal}), {name:'AbortError'});
+        page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).action, 'propose');
+          document.modelContext = {registerTool() {}};
+          return {ok:true, json:async () => ({...state, jobs:[{status:'pending'}]})};
+        };
+        const job = await propose({agent:'codex', prompt:'test', minutes:1});
+        assert.equal(job.status, 'pending');
+        settled = true;
+      });
       setImmediate(() => {
-        calls.at(-1)();
-        setImmediate(() => assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']));
+        assert.ok(settled);
+        assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']);
       });
     """], check=True, timeout=10)
 
