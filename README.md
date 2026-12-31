@@ -27,7 +27,11 @@ For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a t
 
 The [Railway IaC file](.railway/railway.ts) manages the `workspace-web` service and its 5 GB volume in Singapore. Set secrets and the HTTPS domain in Railway. Before adopting this file for an existing deployment, match the project, service, volume name, size and region to that deployment. Back up the volume first.
 
-From the repository root, install the authoring SDK with `npm install --no-save --no-package-lock --ignore-scripts railway@3.26.0`. Use the Railway CLI to link the intended project and environment. Run `railway config plan` and inspect the changes before `railway config apply`. Stop if the plan would detach, replace or shrink the volume. Deploy the Dockerfile separately and check `/health`.
+From the repository root, install the authoring SDK with `npm install --no-save --no-package-lock --ignore-scripts railway@3.26.0`. Use the Railway CLI to link the intended project and environment.
+
+1. Before deploying a revision that removes `railway.toml`, run `railway config migrate status` in each affected environment. If the service pins the old file, run [cutover](https://docs.railway.com/infrastructure-as-code#cutover) with `railway config migrate cutover --service workspace-web`. Keep the local snapshot for `railway config migrate undo` until verified. Skip cutover for auto-detected files.
+2. Run `railway config plan` and inspect the changes before `railway config apply`. Stop if the plan would detach, replace or shrink the volume.
+3. Deploy the Dockerfile separately and check `/health`. Confirm the service still mounts the original volume at `/data`.
 
 ## Pair a Dot with Personal Web
 
