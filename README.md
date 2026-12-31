@@ -23,6 +23,16 @@ Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim r
 
 For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a trusted host only after confirming API compatibility, a private VM and permission to use a separate API token. The bridge opens a session at cc.khoindq.com and sends the prompt there. Its API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
 
+### Railway configuration
+
+The [Railway IaC file](.railway/railway.ts) manages the `workspace-web` service and its 5 GB volume in Singapore. Set secrets and the HTTPS domain in Railway. Before adopting this file for an existing deployment, match the project, service, volume name, size and region to that deployment. Back up the volume first.
+
+From the repository root, install the authoring SDK with `npm install --no-save --no-package-lock --ignore-scripts railway@3.26.0`. Use the Railway CLI to link the intended project and environment.
+
+1. Before deploying a revision that removes `railway.toml`, run `railway config migrate status` in each affected environment. If it lists `workspace-web` as reading Config as Code, including an auto-detected file, run [cutover](https://docs.railway.com/infrastructure-as-code#cutover) with `railway config migrate cutover --service workspace-web`. Check status again and proceed only when the service no longer reads Config as Code. Keep the local snapshot for `railway config migrate undo`. For an auto-detected file, restoring the old configuration also requires setting the file path in the dashboard.
+2. Run `railway config plan` and inspect the changes before `railway config apply`. Stop if the plan would detach, replace or shrink the volume.
+3. Deploy the Dockerfile separately and check `/health`. Confirm the service still mounts the original volume at `/data`.
+
 ## Pair a Dot with Personal Web
 
 1. Ask Dot to open your Web origin followed by `/dot` in a separate cloud browser and return the code. Never share owner or worker keys. A code lasts five minutes.
