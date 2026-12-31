@@ -55,14 +55,20 @@ def bridge(config, job, beat, result, deadline):
     if not isinstance(sid, str) or not re.fullmatch("[a-zA-Z0-9_]{1,128}", sid) or str(session.get("machine_id", "")) != machine:
         raise ValueError("Unrecognized CC Hub session")
     path = "/" + sid
-    def matches(state):
-        return str(state.get("machine_id", "")) == machine and state.get("id") == sid
-    result["output"] = link = "https://cc.khoindq.com/#/s/" + sid + "\n"
     interrupt = True
-    try:
-        if not matches(hub(path)):
+    def verified_state():
+        nonlocal interrupt
+        previous = result.get("output", "")
+        result["output"] = "Unverified CC Hub session " + sid
+        state = hub(path)
+        if str(state.get("machine_id", "")) != machine or state.get("id") != sid:
             interrupt = False
             raise ValueError("CC Hub session changed")
+        result["output"] = previous
+        return state
+    verified_state()
+    result["output"] = link = "https://cc.khoindq.com/#/s/" + sid + "\n"
+    try:
         if stopped():
             return "cancelled"
         hub(path + "/send", dict(text=job["prompt"], file_ids=[], queue=False, voice=False))
@@ -72,10 +78,7 @@ def bridge(config, job, beat, result, deadline):
             time.sleep(3)
             if time.monotonic() >= deadline:
                 return "cancelled"
-            state = hub(path)
-            if not matches(state):
-                interrupt = False
-                raise ValueError("CC Hub session changed")
+            state = verified_state()
             messages = hub(path + "/items")["items"]
             replies = [m["text"] for m in messages if m["kind"] == "assistant" and isinstance(m.get("text"), str)]
             result["output"] = link + runner.clean("\n".join(replies))[-11600:]
@@ -87,6 +90,7 @@ def bridge(config, job, beat, result, deadline):
         return "cancelled"
     finally:
         if interrupt:
+            verified_state()
             hub(path + "/interrupt", {})
 
 

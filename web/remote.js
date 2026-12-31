@@ -186,8 +186,9 @@
     const machine = targets?.[target.value];
     options(agent, (machine?.agents || []).map(id => [id, agents[id]]));
     const machinesForDot = Object.values(targets || {});
-    const projects = machine?.projects || (targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : []);
+    const projects = targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : [];
     options(project, projects.map(id => [id, id]), 'scratch');
+    const available = machine?.projects.includes(project.value);
     allow.disabled = !machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
     if (allow.disabled) allow.checked = false;
     const selection = JSON.stringify([target.value, project.value, projects]);
@@ -198,13 +199,14 @@
     }
     for (const el of [target, agent, project]) el.disabled = writing || !el.value;
     for (const el of [prompt, due, minutes]) el.disabled = writing;
-    submit.disabled = writing || !machine?.enabled || !agent.value || !project.value;
+    submit.disabled = writing || !machine?.enabled || !agent.value || !available;
     budget.textContent = snapshot ?
       t('Phút đã giữ chỗ hôm nay (UTC)', 'Minutes reserved today (UTC)') + ' · ' +
       snapshot.budget.used + ' / ' + snapshot.budget.limit : '';
     feedback.textContent = notice ? t(...notice.message) + (notice.detail || '') :
       targets && !target.value ? t('Chưa bật thiết bị nào.', 'No targets enabled.') :
-      machine && (!agent.value || !project.value) ? t('Thiếu trợ lý hoặc dự án.', 'No agent or project available.') : '';
+      machine && !available ? t('Dự án không có trên thiết bị này.', 'Project unavailable on this target.') :
+      machine && !agent.value ? t('Thiếu trợ lý.', 'No agent available.') : '';
   }
 
   function makeCard(id) {

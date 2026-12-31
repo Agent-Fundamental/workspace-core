@@ -374,12 +374,13 @@ def test_hub_cancel_before_send(monkeypatch):
     assert not paths
     stops = iter((False, True))
     assert worker.bridge(config, JOB, lambda: next(stops), {}, deadline) == "cancelled"
-    assert paths == ["/api/sessions", "/api/sessions/id", "/api/sessions/id/interrupt"]
+    expected = ["/api/sessions", "/api/sessions/id", "/api/sessions/id", "/api/sessions/id/interrupt"]
+    assert paths == expected
     paths.clear()
     ticks = iter([0, 0, 0, 10])
     monkeypatch.setattr(worker.time, "monotonic", lambda: next(ticks))
     assert worker.bridge(config, JOB, lambda: False, {}, 5) == "cancelled"
-    assert paths == ["/api/sessions", "/api/sessions/id", "/api/sessions/id/interrupt"]
+    assert paths == expected
 
 
 @pytest.mark.parametrize("preflight", [True, False])
@@ -388,8 +389,10 @@ def test_hub_requires_session_identity_on_poll(monkeypatch, preflight):
     responses = iter([session, {"status": "idle"}] if preflight else [session, session, {}, {"status": "idle"}])
     monkeypatch.setattr(worker, "call", lambda *args: next(responses))
     monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    result = {}
     with pytest.raises(ValueError, match="session changed"):
-        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, {}, time.monotonic() + 5)
+        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, result, time.monotonic() + 5)
+    assert "https://" not in result["output"]
 
 
 def test_hub_preflight_timeout(monkeypatch):
@@ -402,5 +405,17 @@ def test_hub_preflight_timeout(monkeypatch):
     monkeypatch.setattr(worker, "call", call)
     with pytest.raises(TimeoutError):
         worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, result, time.monotonic() + 5)
-    assert result["output"].strip().endswith("/s/id")
-    assert paths == ["/api/sessions", "/api/sessions/id", "/api/sessions/id/interrupt"]
+    assert result["output"] == "Unverified CC Hub session id"
+    assert paths == ["/api/sessions", "/api/sessions/id"]
+
+
+def test_hub_rechecks_before_interrupt(monkeypatch):
+    session = {"id": "id", "machine_id": "vm"}
+    responses = iter([session, session, {}, dict(session, machine_id="other")])
+    stops = iter([False, False, True])
+    result = {}
+    monkeypatch.setattr(worker, "call", lambda *args: next(responses))
+    with pytest.raises(ValueError, match="session changed"):
+        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: next(stops), result,
+                      time.monotonic() + 5)
+    assert "https://" not in result["output"]
