@@ -162,12 +162,19 @@ function update(payload = {action: 'read'}, signal, start = false) {
 
 async function request(payload, signal, start) {
   signal?.throwIfAborted();
-  let key;
-  if (payload.action === 'run') {
-    const data = new TextEncoder().encode(JSON.stringify([payload.agent, payload.minutes, payload.prompt.trim()]));
-    key = pendingPrefix + new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join('.');
+  if (payload.action !== 'run') return send(payload, signal, start);
+  const data = new TextEncoder().encode(JSON.stringify([payload.agent, payload.minutes, payload.prompt.trim()]));
+  const key = pendingPrefix + new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join('.');
+  if (!navigator.locks) throw Error('Run on PC requires a browser with Web Locks.');
+  return navigator.locks.request(key, {ifAvailable: true}, lock => {
+    if (!lock) throw Error('Already in progress in another tab. Check Jobs.');
+    signal?.throwIfAborted();
     payload.slot = rememberSlot(key);
-  }
+    return send(payload, signal, start, key);
+  });
+}
+
+async function send(payload, signal, start, key) {
   clearTimeout(timer);
   try {
     const reply = await fetch(start ? '/dot/start' : '/dot/api', {

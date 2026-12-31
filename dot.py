@@ -226,6 +226,8 @@ class Access:
 
             if action != "read" and session["persistent"]:
                 db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
+            elif action == "link":
+                db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
             visible = []
             for key in list(requests)[-MAX_PROPOSALS:]:
                 record = requests[key]

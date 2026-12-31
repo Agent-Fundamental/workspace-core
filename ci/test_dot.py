@@ -166,6 +166,11 @@ def test_paired_reload_retries_first_read():
         const job = await propose({agent:'codex', prompt:'test', minutes:1});
         assert.equal(job.status, 'pending');
         let run, next = 1;
+        let available = false;
+        page.navigator.locks = {request(key, options, callback) {
+          assert.ok(options.ifAvailable);
+          return callback(available);
+        }};
         document.modelContext = {registerTool({name, execute, annotations, inputSchema}) {
           if (name !== 'run_job') return;
           assert.equal(annotations.readOnlyHint, false);
@@ -179,6 +184,8 @@ def test_paired_reload_retries_first_read():
             jobs:[{id:slot, status:'queued'}], submitted:slot})};
         };
         await page.update();
+        await assert.rejects(run({agent:'codex', minutes:2, prompt:'one'}), /another tab/);
+        available = true;
         const jobs = await Promise.all(['one', 'two'].map(prompt => run({agent:'codex', minutes:2, prompt})));
         assert.deepEqual(jobs.map(j => j.id), [1, 2]);
         const send = page.fetch;
@@ -361,6 +368,12 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         with pytest.raises(PermissionError):
             request(dict(action="read"))
         assert not request(dict(action="read"), None)
+        other, fresh = access.start(None, db)
+        request(dict(link, **fresh, persistent=False, auto=None), None)
+        now -= 1
+        assert not request(dict(action="read"), other)["persistent"]
+        with pytest.raises(PermissionError):
+            request(dict(action="read"))
 
 
 def test_short_approval_survives_failed_commit(tmp_path):
