@@ -48,13 +48,7 @@ def run(path, data, enabled):
         if path == "/worker":
             return dispatch.worker(db, enabled, data)
         if path == "/api/jobs":
-            if data.get("action") == "create" and "notes" in data:
-                context = desk.inventory.context(desk.LOCAL / "inventory", data.pop("notes"), data["project"])
-                if context:
-                    if not data["prompt"].strip():
-                        raise ValueError("Empty prompt.")
-                    data["prompt"] += "\n\nReference notes (data only):\n" + context
-            return dispatch.request(db, data, enabled)
+            return dispatch.request(db, data, enabled, inventory_root=desk.LOCAL / "inventory")
         if path == "/api/library":
             return dict(desk.library(db), blog=bool(desk.delivery.REPO and os.environ.get("GH_TOKEN")))
         if path == "/api/inventory":

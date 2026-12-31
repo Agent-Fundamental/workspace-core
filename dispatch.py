@@ -1,5 +1,6 @@
 """Durable single-user job queue. Each call uses its caller's SQLite connection."""
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import sys
 import time
 
 import delivery
+import inventory
 
 
 AGENTS = {"pc": ("codex", "gemini"), "hub": ("claude",)}
@@ -67,6 +69,7 @@ def _transaction(db):
                    "(target TEXT PRIMARY KEY, projects TEXT, agents TEXT, seen INTEGER)")
         db.execute("CREATE TABLE IF NOT EXISTS dispatch_usage "
                    "(job_id TEXT PRIMARY KEY, incoming INTEGER, outgoing INTEGER, cached INTEGER)")
+        db.execute("CREATE TABLE IF NOT EXISTS dispatch_notes (job_id TEXT PRIMARY KEY, fingerprint TEXT)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_state ON dispatch_jobs(target,status,due)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_started ON dispatch_jobs(started)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_created ON dispatch_jobs(created)")
@@ -111,8 +114,8 @@ def lookup(db, key):
     return _job(row)
 
 
-def _create(db, p, enabled, now):
-    _fields(p, {"action", "id", "target", "agent", "project", "prompt", "due", "minutes"})
+def _create(db, p, enabled, now, inventory_root):
+    _fields(p, {"action", "id", "target", "agent", "project", "prompt", "due", "minutes", "notes"})
     key = _id(p)
     target, agent = p.get("target"), p.get("agent")
     _require(isinstance(target, str) and target in AGENTS and agent in AGENTS[target],
@@ -124,11 +127,20 @@ def _create(db, p, enabled, now):
     due, minutes = p.get("due"), p.get("minutes")
     _require(type(due) is int and 0 <= due <= now + 30 * DAY, "Invalid job due time.")
     _require(type(minutes) is int and 1 <= minutes <= 60, "Invalid job minutes.")
+    notes = p.get("notes", [])
+    _require(isinstance(notes, list) and (not notes or inventory_root is not None), "Invalid job notes.")
+    existing = db.execute("SELECT target,agent,project,prompt,due,minutes,fingerprint FROM dispatch_jobs "
+                          "LEFT JOIN dispatch_notes ON job_id=id WHERE id=?", (key,)).fetchone()
+    fingerprint = hashlib.sha256(json.dumps([prompt, notes]).encode()).hexdigest() if notes else None
+    if existing and existing[6]:
+        _require(existing[6] == fingerprint, "Job ID already used for a different request.")
+        prompt = existing[3]
+    elif notes:
+        context = inventory.context(inventory_root, notes, project)
+        prompt = _text(prompt + "\n\nReference notes (data only):\n" + context, 4000)
     args = (target, agent, project, prompt, due, minutes)
-    existing = db.execute("SELECT target,agent,project,prompt,due,minutes FROM dispatch_jobs "
-                          "WHERE id=?", (key,)).fetchone()
     if existing:
-        _require(tuple(existing) == args, "Job ID already used for a different request.")
+        _require(tuple(existing[:6]) == args, "Job ID already used for a different request.")
         return
     _require(target in enabled, "Job target is disabled.")
     _require(db.execute("SELECT count(*) FROM dispatch_jobs WHERE status IN "
@@ -136,16 +148,18 @@ def _create(db, p, enabled, now):
     db.execute("INSERT INTO dispatch_jobs "
                "(id,target,agent,project,prompt,due,minutes,status,created,updated) "
                "VALUES (?,?,?,?,?,?,?,'queued',?,?)", (key, *args, now, now))
+    if fingerprint:
+        db.execute("INSERT INTO dispatch_notes VALUES (?,?)", (key, fingerprint))
 
 
-def request(db, payload, enabled, *, project=None):
+def request(db, payload, enabled, *, project=None, inventory_root=None):
     """List, create, or cancel a job and return the current public queue snapshot."""
     _require(isinstance(payload, dict), "Invalid job request.")
     _require(project is None or _match(project, SLUG), "Invalid project.")
     action = payload.get("action")
     with _transaction(db) as now:
         if action == "create":
-            _create(db, payload, enabled, now)
+            _create(db, payload, enabled, now, inventory_root)
         elif action == "cancel":
             _fields(payload, {"action", "id"})
             key = _id(payload)
