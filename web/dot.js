@@ -5,7 +5,7 @@ const form = byId('proposal');
 const error = document.querySelector('[role=alert]');
 const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-form'), propose_job: form};
 let registration, policy, slot;
-const pendingPrefix = 'dot-unconfirmed-';
+let pendingPrefix;
 let timer, active = false, queue = Promise.resolve();
 
 function currentToolManager() {
@@ -25,15 +25,18 @@ function unregisterTools() {
 
 function clear() {
   active = false;
-  if (policy) {
-    for (const key of Object.keys(sessionStorage)) if (key.startsWith(pendingPrefix)) sessionStorage.removeItem(key);
-  }
   policy = slot = undefined;
   unregisterTools();
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
   byId('view').hidden = true;
   for (const id of ['notes', 'jobs', 'activity', 'code']) byId(id).textContent = '';
   form.reset();
+  if (pendingPrefix) {
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith(pendingPrefix)) localStorage.removeItem(key);
+    } catch { /* Browser storage may be disabled. */ }
+    pendingPrefix = undefined;
+  }
 }
 
 async function listJobs(args, signal) {
@@ -139,8 +142,8 @@ async function request(payload, signal, start) {
   if (payload.action === 'run') {
     const data = new TextEncoder().encode(JSON.stringify([payload.agent, payload.minutes, payload.prompt.trim()]));
     key = pendingPrefix + new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join('.');
-    payload.slot = sessionStorage.getItem(key) ?? slot;
-    sessionStorage.setItem(key, payload.slot);
+    payload.slot = localStorage.getItem(key) ?? slot;
+    localStorage.setItem(key, payload.slot);
   }
   clearTimeout(timer);
   try {
@@ -152,7 +155,7 @@ async function request(payload, signal, start) {
     if (!reply.ok) {
       if (reply.status >= 500 || reply.status === 429) throw Error('Temporarily unavailable. Try again shortly.');
       if (reply.status === 400 && ['propose', 'run'].includes(payload.action)) {
-        if (key) sessionStorage.removeItem(key);
+        if (key && localStorage.getItem(key) === payload.slot) localStorage.removeItem(key);
         throw Error('Request declined. Refresh to check the policy, jobs and remaining budget.');
       }
       clear();
@@ -176,6 +179,7 @@ async function request(payload, signal, start) {
     byId('view').hidden = false;
     policy = data.auto;
     slot = data.slot;
+    if (policy) pendingPrefix = 'dot-unconfirmed-' + data.until + '-';
     const max = policy?.minutes ?? 60;
     const limit = form.elements.minutes;
     limit.max = max;
@@ -200,7 +204,7 @@ async function request(payload, signal, start) {
     await register(data.proposals);
     if (key) {
       signal?.throwIfAborted();
-      sessionStorage.removeItem(key);
+      if (localStorage.getItem(key) === payload.slot) localStorage.removeItem(key);
     }
     return data;
   } finally {

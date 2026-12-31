@@ -117,7 +117,7 @@ def test_paired_reload_retries_first_read():
       };
       const page = {document, toolManager, navigator:{}, AbortController, AbortSignal, clearTimeout, setTimeout() {},
         TextEncoder, crypto:{subtle:{async digest(_, bytes) {return bytes;}}},
-        sessionStorage:{getItem(k) {return this[k];}, setItem(k,v) {this[k]=v;}, removeItem(k) {delete this[k];}},
+        localStorage:{getItem(k) {return this[k];}, setItem(k,v) {this[k]=v;}, removeItem(k) {delete this[k];}},
         fetch: async path => {
           paths.push(path);
           if (paths.length === 2) return {status:503};
@@ -205,6 +205,10 @@ def test_paired_reload_retries_first_read():
         await assert.rejects(run(cancelled, {signal:cancel.signal}), {name:'AbortError'});
         await page.update();
         assert.equal((await run(cancelled)).id, 4);
+        Object.defineProperty(page, 'localStorage', {get() {throw Error('disabled');}});
+        form.reset = () => {};
+        page.clear();
+        assert.equal(el('view').hidden, true);
         settled = true;
       });
       setImmediate(() => {
@@ -343,8 +347,9 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
             request(dict(job, slot=state["slot"]))
         now += dispatch.DAY
         assert request(dict(job, slot=state["slot"]))["remaining"] == 7
-        with pytest.raises(ValueError):
-            request(job)
+        replay = request(job)
+        assert replay["remaining"] == 7 and replay["jobs"][-1]["id"] == job["slot"]
+        assert db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 9
         now = state["until"]
         with pytest.raises(PermissionError):
             request(dict(action="read"))

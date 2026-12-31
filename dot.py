@@ -187,8 +187,10 @@ class Access:
                 existing = next((r for r in requests.values() if r["status"] == "pending" and
                                  (r["agent"], r["minutes"], r["prompt"]) == (agent, minutes, prompt)), None)
                 if auto and data["slot"] != session["next"]:
-                    existing = requests.get(data["slot"])
-                    if not existing or (existing["agent"], existing["minutes"], existing["prompt"]) != (agent, minutes, prompt):
+                    if data["slot"] not in requests:
+                        raise ValueError("Stale request")
+                    existing = dispatch.lookup(db, data["slot"])
+                    if (existing["agent"], existing["minutes"], existing["prompt"]) != (agent, minutes, prompt):
                         raise ValueError("Stale request")
                 if not existing:
                     if agent not in options:
@@ -204,7 +206,8 @@ class Access:
                                          prompt=prompt, project=project, status="pending", created=timestamp)
                     if auto:
                         enqueue(db, requests[key], enabled, automatic=True)
-                    if len(requests) > MAX_PROPOSALS:
+                        requests[key] = dict(id=key, status="approved")
+                    elif len(requests) > MAX_PROPOSALS:
                         del requests[next(iter(requests))]
                     session["next"] = secrets.token_hex(16)
                     session["used"] += 1
@@ -224,7 +227,11 @@ class Access:
             if action != "read" and session["persistent"]:
                 db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
             visible = []
-            for record in requests.values():
+            recent = list(requests)[-MAX_PROPOSALS:]
+            if result_id and result_id not in recent:
+                recent = recent[1:] + [result_id]
+            for key in recent:
+                record = requests[key]
                 if record["status"] == "approved":
                     visible.append(dispatch.lookup(db, record["id"]))
                 else:
