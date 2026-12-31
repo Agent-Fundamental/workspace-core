@@ -67,13 +67,12 @@ async function register(proposals, retry = true) {
     if (names.has(name)) return;
     const inputSchema = {type: 'object', properties, required: Object.keys(properties), additionalProperties: false};
     const {signal} = controller;
+    const legacy = manager === navigator.modelContext && manager !== document.modelContext && manager !== window.toolManager;
     const execute = async (args, options) => {
       const invocation = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
       const value = await run(args, invocation);
-      invocation.throwIfAborted();
       if (!active) throw Error('Pair the browser first.');
-      if (manager === document.modelContext || manager === window.toolManager) return value;
-      return {content: [{type: 'text', text: JSON.stringify(value)}]};
+      return legacy ? {content: [{type: 'text', text: JSON.stringify(value)}]} : value;
     };
     if (manager === window.toolManager) {
       const naturalLanguageProperties = {description, inputSchema, outputSchema: {type: 'object'}};
@@ -104,9 +103,19 @@ async function register(proposals, retry = true) {
 }
 
 function update(payload = {action: 'read'}, signal, start = false) {
-  const next = queue.then(() => request(payload, signal, start));
+  const previous = queue;
+  const next = previous.then(() => request(payload, signal, start));
   queue = next.catch(() => {});
-  return next;
+  if (!signal) return next;
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const cancel = () => reject(signal.reason);
+    signal.addEventListener('abort', cancel, {once: true});
+    previous.then(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve(next);
+    });
+  });
 }
 
 async function request(payload, signal, start) {
@@ -171,19 +180,29 @@ function showError(e) {
   error.textContent = e.message;
 }
 
+const submitting = new WeakSet();
 function submit(event, run) {
   event.preventDefault();
   if (!event.agentInvoked) return run().catch(showError);
+  const target = event.currentTarget;
+  if (submitting.has(target)) {
+    event.respondWith?.(Promise.resolve({error: 'Already in progress.'}));
+    return;
+  }
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal, registration.controller.signal]);
-  const name = event.currentTarget.getAttribute('toolname');
+  const name = target.getAttribute('toolname');
   const cancel = () => controller.abort();
   const host = [document.modelContext, window.toolManager].find(m => m && 'ontoolcancel' in m) || window;
   host.addEventListener('toolcancel', e => {
     if (e.toolName === name) cancel();
   }, {signal});
-  event.currentTarget.addEventListener('reset', cancel, {signal});
-  const result = run(signal).finally(cancel);
+  target.addEventListener('reset', cancel, {signal});
+  submitting.add(target);
+  const result = run(signal).finally(() => {
+    submitting.delete(target);
+    cancel();
+  });
   result.catch(e => { if (e.name !== 'AbortError') showError(e); });
   event.respondWith?.(result);
 }

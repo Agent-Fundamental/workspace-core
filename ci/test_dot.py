@@ -126,6 +126,9 @@ def test_paired_reload_retries_first_read():
       let settled = false;
       ready.then(async () => {
         assert.deepEqual(tools, ['list_jobs', 'read_context', 'propose_job']);
+        let resume;
+        page.fetch = () => new Promise(resolve => { resume = resolve; });
+        const reading = page.update();
         const controller = new AbortController();
         const queued = propose({agent:'codex', prompt:'cancel', minutes:1}, {signal:controller.signal});
         controller.abort();
@@ -138,8 +141,22 @@ def test_paired_reload_retries_first_read():
         target.getAttribute = key => form[key];
         let result;
         form.onsubmit({agentInvoked:true, currentTarget:target, preventDefault() {}, respondWith(p) { result = p; }});
+        let duplicate;
+        form.onsubmit({agentInvoked:true, currentTarget:target, preventDefault() {}, respondWith(p) { duplicate = p; }});
+        assert.match((await duplicate).error, /in progress/);
         host.dispatchEvent(Object.assign(new Event('toolcancel'), {toolName:'propose_job'}));
         await assert.rejects(result, {name:'AbortError'});
+        const state = {routes:{}, jobs:[], budget:{}, proposals:true};
+        page.toolManager = toolManager;
+        resume({ok:true, json:async () => state});
+        await reading;
+        page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).action, 'propose');
+          document.modelContext = {registerTool() {}};
+          return {ok:true, json:async () => ({...state, jobs:[{status:'pending'}]})};
+        };
+        const job = await propose({agent:'codex', prompt:'test', minutes:1});
+        assert.equal(job.status, 'pending');
         settled = true;
       });
       setImmediate(() => {
