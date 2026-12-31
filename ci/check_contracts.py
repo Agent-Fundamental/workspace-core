@@ -70,8 +70,11 @@ def images(path, text):
                             yield item.value.strip()
                 if not isinstance(value, yaml.ScalarNode):
                     continue
-                if key.value == "dockerfile_inline" or (key.value == "run" and "<<" in value.value):
+                if key.value == "dockerfile_inline":
                     yield from docker_images(value.value)
+                if key.value == "run" and "<<" in value.value:
+                    for block in value.value.split("<<"):
+                        yield from docker_images(block)
                 if key.value == "patch" and file.stem.lower() == "kustomization":
                     yield from images("patch.yaml", value.value)
 

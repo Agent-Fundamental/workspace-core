@@ -133,6 +133,8 @@ def _create(db, p, enabled, now, inventory_root):
     args = (target, agent, project, prompt, due, minutes)
     if existing:
         _require(tuple(existing[:6]) == args, "Job ID already used for a different request.")
+        if fingerprint and not existing[6]:
+            db.execute("INSERT INTO dispatch_notes VALUES (?,?)", (key, fingerprint))
         return
     _require(target in enabled, "Job target is disabled.")
     _require(db.execute("SELECT count(*) FROM dispatch_jobs WHERE status IN "
