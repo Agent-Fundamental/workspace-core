@@ -702,7 +702,10 @@ function refreshAppearance() {
   }
 }
 function showImage(kind, data) {
-  document.body.style.setProperty('--' + kind, data ? 'url("' + data + '")' : '');
+  // Large data URLs exceed Chromium's CSS custom property limit.
+  const targets = kind === 'avatar' ? '.portrait' : '#wallpaper, .swatch';
+  const image = data ? 'url("' + data + '")' : '';
+  for (const target of document.querySelectorAll(targets)) target.style.backgroundImage = image;
   document.body.classList.toggle('has-' + kind, !!data);
 }
 let savingPreference = Promise.resolve();

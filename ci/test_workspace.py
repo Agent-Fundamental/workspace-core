@@ -3,7 +3,9 @@ from contextlib import closing
 import hashlib
 import json
 import os
+from pathlib import Path
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -24,6 +26,30 @@ import ticket
 JOB = dict(action="create", id="a" * 32, target="pc", project="scratch", agent="codex",
            minutes=2, due=0, prompt="Summarize")
 CLAIM = dict(action="claim", projects=["scratch"], agents=["codex"])
+
+
+def test_large_wallpaper_in_chrome(tmp_path):
+    chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    if not chrome:
+        pytest.skip("Requires Chrome or Chromium")
+    web = Path(__file__).resolve().parents[1] / "web"
+    html = (web / "index.html").read_text().replace('="/', '="' + web.as_uri() + '/')
+    page = tmp_path / "appearance.html"
+    page.write_text(html.replace("</body>", """<script>
+      addEventListener('load', () => {
+        const data = 'data:image/png;base64,' + 'A'.repeat(4500000);
+        applyAppearance({lang:'en', wallpaper:data});
+        const hasImage = selector => getComputedStyle(document.querySelector(selector)).backgroundImage.includes(data);
+        const ok = hasImage('#wallpaper') && hasImage('.swatch');
+        showImage('wallpaper', '');
+        if (ok && !hasImage('#wallpaper') && !hasImage('.swatch')) document.title = 'wallpaper passed';
+      });
+    </script></body>"""))
+    result = subprocess.run([chrome, "--headless", "--disable-background-networking",
+                             f"--user-data-dir={tmp_path / 'chrome'}", "--dump-dom", page.as_uri()],
+                            capture_output=True, timeout=30, check=True)
+    assert b"<title>wallpaper passed</title>" in result.stdout
 
 
 def test_web_boundaries_and_restart(tmp_path, monkeypatch):

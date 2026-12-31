@@ -8,7 +8,7 @@
   --wine: #783530;
   --paper: #fbfaf6;
   --green: #285342;
-  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --serif: Georgia, 'Times New Roman', serif;
 }
 body {
   margin: 0;
@@ -73,7 +73,7 @@ svg {
   width: 42px;
   height: 42px;
   border-radius: 50%;
-  background: #e5eae3 var(--avatar, none) center/cover;
+  background: #e5eae3 center/cover;
   box-shadow: 0 0 0 1px #2a47311c, inset 0 0 0 1px #fff8;
   color: var(--green);
 }
@@ -92,12 +92,11 @@ svg {
 #profile:focus-visible {
   box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px var(--green);
 }
-.has-wallpaper::before {
-  content: '';
+.has-wallpaper #wallpaper {
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: var(--wallpaper) center/cover;
+  background: center/cover no-repeat;
   opacity: var(--strength, 0.85);
 }
 .has-wallpaper main {
@@ -149,7 +148,7 @@ svg {
 }
 .swatch {
   border-radius: 12px;
-  background: var(--paper) var(--wallpaper, none) center/cover;
+  background: var(--paper) center/cover;
   box-shadow: inset 0 0 0 1px #333b3130;
 }
 .asset strong {
