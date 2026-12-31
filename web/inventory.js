@@ -17,6 +17,7 @@
   };
   const personal = ['Mọi dự án trong hồ sơ', 'All projects in this profile'];
   const selected = new Set();
+  const credential = /(?:password|passwd|api[_-]?key|access[_-]?token|client[_-]?secret|authorization|cookie)["']?\s*[:=]\s*["']?[^\s"'$<>{}]{6,}|https?:\/\/[^\s/]+:[^\s/@]+@/i;
   let items = [], projects = [], project = '', ready = false, failure = '', request, version = 0;
   let list, search, message, dialog, saving = false;
 
@@ -311,7 +312,8 @@
       event.preventDefault();
       if (form.inert) return;
       for (const input of [title, content, origin]) {
-        if (/(?:^|[^\w-])[\w-]{43}(?![\w-])|-----BEGIN[\w ]*PRIVATE KEY|(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[\w-]{16,}|\bBearer\s+[\w.+/-]{12,}/i.test(input.value)) {
+        if (credential.test(input.value) ||
+            /(?:^|[^\w-])[\w-]{43}(?![\w-])|-----BEGIN[\w ]*PRIVATE KEY|(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[\w-]{16,}|\bBearer\s+[\w.+/-]{12,}/i.test(input.value)) {
           error.textContent = t('Gỡ khóa hoặc thông tin đăng nhập trước khi gửi.', 'Remove possible credentials before submitting.');
           input.focus();
           return;

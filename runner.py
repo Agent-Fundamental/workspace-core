@@ -109,7 +109,9 @@ def snapshot(repo, root, target=None, *, branch="main"):
                 raise ValueError("Dự án vượt giới hạn bản sao 8 MB.")
             data = git("cat-file", "blob", oid)
             text = data.decode(errors="replace")
-            if b"\0" in data or delivery.PRIVATE.search(text) or delivery.KEY_TEXT.search(text):
+            if b"\0" in data or delivery.PRIVATE.search(text):
+                continue
+            if any(not re.fullmatch(r"[a-z]+(?:[_-][a-z]+){2,}", m[0]) for m in delivery.KEY_TEXT.finditer(text)):
                 continue
             count += 1
             if count > MAX_FILES:
@@ -270,7 +272,7 @@ def command(job, context=""):
     if job["agent"] == "codex":
         profile = ["-p", "worker"] if (Path.home() / ".codex/worker.config.toml").is_file() else []
         return ["codex", "exec", *profile, "--ignore-user-config", *(["-m", model] if model else []), "--json", "--ephemeral", "--skip-git-repo-check",
-                "-c", "features.apps=false", "-c", "features.plugins=false", "-c", "features.multi_agent=false",
+                "-c", "features.apps=false", "-c", "features.plugins=false", "-c", "agents.enabled=false",
                 "-c", "features.omit_skill_descriptions=true",
                 "-c", "features.image_generation=false", "-c", 'web_search="disabled"',
                 *([] if profile else ["-c", 'model_reasoning_effort="medium"']),

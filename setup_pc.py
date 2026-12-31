@@ -133,9 +133,9 @@ def configure(args):
     for name in args.add:
         public_project(config, name)
     for spec in args.project:
-        name, location = spec.split("=", 1)
+        name, _, location = spec.partition("=")
         if not location:
-            parser.error("Provide a checkout path.")
+            raise SystemExit("Provide a checkout path as NAME=PATH.")
         register(config, name, Path(location))
     if args.project or args.add:
         replace(path, json.dumps(config, indent=2) + "\n")

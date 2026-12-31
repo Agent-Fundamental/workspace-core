@@ -205,7 +205,7 @@ def once(config):
         raise ValueError("Invalid job")
     result = dict(id=job["id"], lease=job["lease"], output="")
     def beat():
-        return send(action="beat", id=result["id"], lease=result["lease"], output=result["output"])["stop"] is not False
+        return send(action="beat", **{k: v for k, v in result.items() if k != "usage"})["stop"] is not False
     deadline = time.monotonic() + 60 * job["minutes"]
     try:
         status = (bridge if role == "hub-api" else execute)(config, job, beat, result, deadline)

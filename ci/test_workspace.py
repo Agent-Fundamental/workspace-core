@@ -152,15 +152,17 @@ def test_invalid_worker_output(monkeypatch):
     sent = []
     def call(host, key, path, payload):
         sent.append(payload)
-        return {"job": job}
+        return {"job": job, "stop": False}
     def bridge(config, job, beat, result, deadline):
         result["output"] = "label\0" + "a" * 43
         result.update(tokens=4, usage=dict(input=3, output=1, cached=0))
+        beat()
         return "done"
     monkeypatch.setattr(worker, "call", call)
     monkeypatch.setattr(worker, "bridge", bridge)
     worker.once(dict(role="hub-api", url="https://desk.example.org", key="test"))
     assert sent[-1]["output"] == "[redacted]"
+    assert sent[-2]["tokens"] == 4 and "usage" not in sent[-2]
     assert sent[-1]["tokens"] == 4 and "usage" not in sent[-1]
 
 
@@ -209,6 +211,9 @@ def test_pc_setup(tmp_path, monkeypatch):
         assert "Ubuntu 24.04" in scripts[-1] and settings["key"] not in scripts[-1]
         setup_pc.startup(False)
         assert not launch.exists() and "Remove-Item" in scripts[-1] and json.loads(path.read_text()) == settings
+        monkeypatch.setattr(sys, "argv", ["setup_pc.py", "--project", "example="])
+        with pytest.raises(SystemExit, match="NAME=PATH"):
+            setup_pc.main()
     finally:
         os.umask(previous)
 
@@ -223,7 +228,7 @@ def test_project_snapshot_and_draft(tmp_path, monkeypatch):
             return b"abc"
         if "ls-tree" in argv:
             return b"100644 blob 1 43\tprivate.md\0" + b"100644 blob 2 5\tguide.md\0"
-        return key.encode() if argv[-1] == "1" else b"Hello"
+        return key.encode() if argv[-1] == "1" else b"test_duplicate_rule_cannot_claim_two_checks"
     monkeypatch.setattr(subprocess, "check_output", git)
     runner.snapshot(tmp_path, tmp_path, branch="example")
     assert [p.name for p in (tmp_path / "files").iterdir()] == ["guide.md"]
