@@ -40,8 +40,9 @@ def test_registration_recovers_after_partial_failure():
         assert.equal(el('proposal').toolname, 'propose_job');
         const legacy = [];
         let previous;
-        page.window.toolManager = {registerTool: async ({name}, options) => {
-          previous = options.signal;
+        page.window.toolManager = {registerTool: async ({name, signal, naturalLanguageProperties}) => {
+          assert.equal(naturalLanguageProperties.outputSchema.type, 'object');
+          previous = signal;
           legacy.push(name);
         }};
         await page.register(true);
@@ -63,6 +64,9 @@ def test_registration_recovers_after_partial_failure():
         assert.equal(el('proposal').toolname, undefined);
         page.clear();
         assert.equal(signal.aborted, true);
+        await page.register(false);
+        assert.equal(signal.aborted, false);
+        assert.deepEqual(calls.slice(4), ['list_jobs', 'read_context']);
       })().catch(e => { console.error(e); process.exitCode = 1; });
     """], check=True, timeout=10)
 

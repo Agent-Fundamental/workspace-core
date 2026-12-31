@@ -15,6 +15,7 @@ function currentToolManager() {
 function clear() {
   active = false;
   registration?.controller.abort();
+  registration = undefined;
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
   byId('view').hidden = true;
   for (const id of ['notes', 'jobs', 'activity', 'code']) byId(id).textContent = '';
@@ -62,11 +63,14 @@ async function register(proposals) {
       if (manager === document.modelContext || manager === window.toolManager) return value;
       return {content: [{type: 'text', text: JSON.stringify(value)}]};
     };
-    const spec = {description, inputSchema};
-    await manager.registerTool(manager === window.toolManager
-      ? {name, naturalLanguageProperties: spec, execute}
-      : {name, ...spec, annotations: {readOnlyHint: name !== 'propose_job'}, execute},
-      {signal: controller.signal});
+    const {signal} = controller;
+    if (manager === window.toolManager) {
+      const naturalLanguageProperties = {description, inputSchema, outputSchema: {type: 'object'}};
+      await manager.registerTool({name, naturalLanguageProperties, execute, signal});
+    } else {
+      const annotations = {readOnlyHint: name !== 'propose_job'};
+      await manager.registerTool({name, description, inputSchema, annotations, execute}, {signal});
+    }
     names.add(name);
   };
   try {
