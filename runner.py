@@ -67,6 +67,11 @@ def projects():
     return paths
 
 
+def pc_git_env():
+    # Inherited repository overrides such as GIT_DIR take precedence over git -C.
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def snapshot(repo, root, target=None, *, branch="main", source_ref=None, checkpoint=None):
     if target and not ticket.valid_target(target):
         raise ValueError("Tệp nằm ngoài phạm vi cho phép.")
@@ -81,10 +86,10 @@ def snapshot(repo, root, target=None, *, branch="main", source_ref=None, checkpo
             for path in gitdir.rglob("*"):
                 if path.is_symlink():
                     raise ValueError("Kho Git công ty có liên kết.")
+        env = ticket.work_environment(PROFILE / "cli") if ORG else (pc_git_env() if source_ref else None)
         def git(*args):
             if checkpoint:
                 checkpoint()
-            env = ticket.work_environment(PROFILE / "cli") if ORG else None
             return subprocess.check_output(["git", "-C", repo, *args], env=env, stderr=subprocess.DEVNULL, timeout=10)
 
         ref = "HEAD" if ORG else (source_ref or "refs/remotes/origin/" + branch)

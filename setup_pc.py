@@ -35,7 +35,7 @@ def register(config, name, repo, branch="main"):
     if projects.get(name, str(repo)) != str(repo) or len(projects.keys() | {name}) > 127:
         raise ValueError("Project name already used or project limit reached.")
     subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "refs/remotes/origin/" + branch + "^{commit}"],
-                   stdout=subprocess.DEVNULL, check=True)
+                   stdout=subprocess.DEVNULL, check=True, env=runner.pc_git_env())
     projects[name] = str(repo)
     config.setdefault("branches", {})[name] = branch
 
@@ -54,14 +54,15 @@ def project_fetch(repo, name, branch):
     if repo.resolve() != repo or gitdir.is_symlink() or not (gitdir.is_dir() or (not managed and gitdir.is_file())):
         raise ValueError("Invalid project directory.")
     git = ["git", "-C", repo]
-    origin = subprocess.check_output([*git, "remote", "get-url", "origin"], stderr=subprocess.DEVNULL, timeout=5)
+    env = runner.pc_git_env()
+    origin = subprocess.check_output([*git, "remote", "get-url", "origin"], env=env, stderr=subprocess.DEVNULL, timeout=5)
     if managed:
         if origin.strip() != public_url(name).encode():
             raise ValueError("Unexpected project origin.")
         # Older PC installations tracked a temporary feature branch before the first release.
         if name == "workspace" and branch == "feat/workspace-core":
             branch = "main"
-    subprocess.run([*git, "check-ref-format", "refs/heads/" + branch], check=True, timeout=5,
+    subprocess.run([*git, "check-ref-format", "refs/heads/" + branch], check=True, timeout=5, env=env,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cmd = [*git, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap="]
     if managed:
@@ -79,12 +80,13 @@ def public_project(config, name):
     url = public_url(name)
     if not repo.exists():
         repo.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        subprocess.run(["git", "clone", "--no-checkout", "--depth=1", "--branch", "main", url, repo], check=True)
+        subprocess.run(["git", "clone", "--no-checkout", "--depth=1", "--branch", "main", url, repo],
+                       check=True, env=runner.pc_git_env())
     branch, cmd = project_fetch(repo, name, "main")
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, env=runner.pc_git_env())
     register(config, name, repo, branch)
     print(name, "origin/" + branch, subprocess.check_output(
-        ["git", "-C", repo, "rev-parse", "--short", "origin/" + branch], text=True).strip())
+        ["git", "-C", repo, "rev-parse", "--short", "origin/" + branch], text=True, env=runner.pc_git_env()).strip())
 
 
 def startup(enable):

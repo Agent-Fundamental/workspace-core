@@ -197,7 +197,7 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
     repo = setup_pc.public_path("workspace") if managed else home / "custom"
     branch = "main" if managed else "review"
     def git(*args):
-        return subprocess.check_output(["git", *args], text=True).strip()
+        return subprocess.check_output(["git", *args], text=True, env=worker.runner.pc_git_env()).strip()
     git("init", "-q", "-b", branch, upstream)
     def commit(text):
         (upstream / "version.md").write_text(text)
@@ -221,6 +221,7 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
         git("-C", repo, "update-ref", "refs/remotes/origin/" + branch, original)
         return snapshot(*args, **kwargs)
     monkeypatch.setattr(worker.runner, "snapshot", concurrent_fetch)
+    monkeypatch.setenv("GIT_DIR", str(home / "unrelated" / ".git"))
 
     def run(index):
         result = {"output": ""}

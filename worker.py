@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import fcntl
+import hashlib
 from http.client import HTTPSConnection, HTTPException
 import json
 import os
@@ -166,17 +167,17 @@ def receive(raw, result, config=None):
 
 def refresh(repo, project, branch, checkpoint, deadline):
     branch, cmd = setup_pc.project_fetch(repo, project, branch)
-    # One PC worker holds pc.lock. Other fetches can move origin while we prepare the copy.
-    ref = "refs/workspace-worker/snapshot"
+    # One pc.lock per home. Linked worktrees and other users can fetch concurrently.
+    ref = "refs/worktree/workspace-worker/" + hashlib.sha256(os.fsencode(Path.home())).hexdigest()[:24]
     cmd.append(f"+refs/heads/{branch}:{ref}")
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
+    env = dict(runner.pc_git_env(), GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
                GIT_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
     checkpoint()
     with subprocess.Popen(cmd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
         try:
             with subprocess.Popen([sys.executable, "-ISB", "-c", runner.GUARD, str(proc.pid), str(deadline), "git"],
-                                  stdin=subprocess.PIPE, env={}) as guard:
+                                  stdin=subprocess.PIPE, env={}, start_new_session=True) as guard:
                 while proc.poll() is None:
                     if guard.poll() is not None:
                         raise ValueError("Fetch guard stopped")
