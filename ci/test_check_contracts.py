@@ -17,6 +17,7 @@ def test_x1_flags_latest_and_missing_tag():
         assert _x1(f"image: {image}")
         assert _x1(f"FROM {image}")
         assert _x1(f"from --platform=linux/amd64 {image}")
+    assert not list(cc.x1_no_floating_image_tags("task.py", "from pathlib import Path"))
     assert _x1("  - image: 'quay.io/strimzi/kafka:latest'")
 
 

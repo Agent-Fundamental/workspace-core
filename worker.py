@@ -181,11 +181,11 @@ def once(config):
     projects = ["scratch"] + (list(config["projects"]) if role == "pc" else [])
     def send(**payload):
         if "output" in payload:
+            output = payload["output"].replace("\0", "")
             for key in ("key", "hub_token"):
                 if config.get(key):
-                    payload["output"] = payload["output"].replace(config[key], "[redacted]")
-            output = runner.clean(payload["output"].replace("\0", ""))
-            payload["output"] = dispatch.KEY_TEXT.sub("[redacted]", output)[-12000:]
+                    output = output.replace(config[key], "[redacted]")
+            payload["output"] = dispatch.KEY_TEXT.sub("[redacted]", runner.clean(output))[-12000:]
         retries = 3 if payload["action"] == "finish" else 0
         for attempt in range(retries + 1):
             try:
@@ -209,6 +209,8 @@ def once(config):
         status = (bridge if role == "hub-api" else execute)(config, job, beat, result, deadline)
     except Exception:
         status = "failed"
+    if time.monotonic() >= deadline:
+        status = "cancelled"
     if not result["output"] and status == "failed":
         result["output"] = "Check worker login, model and project configuration."
     send(action="finish", status=status, **result)

@@ -115,7 +115,7 @@ def test_pc_worker(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     executable = tmp_path / "codex"
     executable.write_text("#!/bin/sh\nprintf '%s\\n' " +
-                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY"}}'\n""".replace("KEY", "x"*43))
+                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY te\\u0000st"}}'\n""".replace("KEY", "x"*43))
     executable.chmod(0o700)
     monkeypatch.setattr(worker.runner, "MODELS", {})
     with closing(sqlite3.connect(":memory:")) as db:
@@ -131,7 +131,7 @@ def test_pc_worker(tmp_path, monkeypatch):
         dispatch.request(db, JOB, {"pc"})
         assert worker.once(dict(role="pc", url="https://desk.example.org", key="test", projects={}, models={}))
         job = dispatch.request(db, dict(action="list"), {"pc"})["jobs"][0]
-        assert job["status"] == "done" and job["output"].strip() == "Ready [redacted]"
+        assert job["status"] == "done" and job["output"].strip() == "Ready [redacted] [redacted]"
         assert attempts.count("claim") == 1 and attempts.count("finish") == 2
         params = dict(agent="codex", events=[dict(text="test")])
         assert "-p" not in worker.runner.command(params)[0]

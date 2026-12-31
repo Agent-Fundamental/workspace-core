@@ -32,6 +32,8 @@ IMAGE_RE = re.compile(r"^\s*-?\s*(?:image:\s*|(?i:FROM)[ \t]+(?:--platform=\S+[ 
 
 
 def x1_no_floating_image_tags(path, text):
+    if pathlib.Path(path).suffix.lower() in (".py", ".json", ".md"):
+        return
     for img in IMAGE_RE.findall(text):
         if "@sha256:" in img:
             continue
