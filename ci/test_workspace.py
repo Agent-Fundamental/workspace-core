@@ -174,7 +174,7 @@ def test_ticket_rejects_bare_key_before_publication(tmp_path, monkeypatch):
 @pytest.mark.parametrize("stop", [True, False])
 def test_snapshot_renews_lease_and_checks_deadline(tmp_path, monkeypatch, stop):
     monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(worker, "refresh", lambda *args: "refs/workspace-worker/snapshot")
     beats, now = [], [1]
     monkeypatch.setattr(worker.time, "monotonic", lambda: now[0])
     def beat():
@@ -182,11 +182,125 @@ def test_snapshot_renews_lease_and_checks_deadline(tmp_path, monkeypatch, stop):
         return stop and len(beats) == 2
     def git(argv, **kwargs):
         now[0] += 5
+        assert kwargs["env"]["GIT_ALLOW_PROTOCOL"] == "" and kwargs["env"]["GIT_NO_LAZY_FETCH"] == "1"
         return b"abc" if "rev-parse" in argv else b"100644 blob abc 1\tx.py\0"
     monkeypatch.setattr(subprocess, "check_output", git)
     job = dict(JOB, project="example")
     assert worker.execute(dict(projects={"example": str(tmp_path)}), job, beat, {}, 10) == "cancelled"
     assert beats == [1, 6]
+
+
+@pytest.mark.parametrize("managed", [True, False])
+def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    upstream = home / "upstream"
+    repo = setup_pc.public_path("workspace") if managed else home / "custom"
+    branch = "main" if managed else "review"
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True, env=worker.runner.pc_git_env()).strip()
+    git("init", "-q", "-b", branch, upstream)
+    def commit(text):
+        (upstream / "version.md").write_text(text)
+        git("-C", upstream, "add", "version.md")
+        git("-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", text)
+        return git("-C", upstream, "rev-parse", "HEAD")
+    original = commit("old")
+    git("clone", "-q", upstream.as_uri(), repo)
+    if not managed:
+        git("-C", repo, "worktree", "add", "-q", "--detach", home / "linked")
+        repo = home / "linked"
+    monkeypatch.setattr(setup_pc, "public_url", lambda name: upstream.as_uri())
+    (repo / "version.md").write_text("local edit")
+    config = dict(projects={}, models={})
+    setup_pc.register(config, "workspace", repo, branch)
+    if managed:
+        config["branches"]["workspace"] = "feat/workspace-core"
+    monkeypatch.setattr(worker.runner, "MODELS", {})
+    read_version = """printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\\n' "$(cat version.md)" """
+    monkeypatch.setattr(worker.runner, "command", lambda job: (["sh", "-c", read_version], ""))
+    snapshot = worker.runner.snapshot
+    def concurrent_fetch(*args, **kwargs):
+        if not managed:
+            assert git("-C", repo, "rev-parse", "origin/" + branch) == original
+            git("-C", repo, "replace", kwargs["source_ref"], original)
+        git("-C", repo, "update-ref", "refs/remotes/origin/" + branch, original)
+        return snapshot(*args, **kwargs)
+    monkeypatch.setattr(worker.runner, "snapshot", concurrent_fetch)
+    monkeypatch.setenv("GIT_DIR", str(home / "unrelated" / ".git"))
+
+    def run(index):
+        result = {"output": ""}
+        status = worker.execute(config, dict(JOB, project="workspace", id=f"{index:032x}"),
+                                lambda: False, result, time.monotonic() + 30)
+        return status, result["output"]
+
+    for index in (1, 2):
+        new = commit(f"update {index}")
+        assert run(index) == ("done", f"update {index}\n\n> Snapshot {new[:12]}")
+        assert git("-C", repo, "rev-parse", "HEAD") == original
+        assert (repo / "version.md").read_text() == "local edit"
+    with monkeypatch.context() as skipped:
+        skipped.setattr(setup_pc, "project_fetch", lambda *args: (branch, [sys.executable, "-c", "pass"]))
+        status, output = run(6)
+        assert status == "failed" and "No agent started" in output
+        assert not (home / ".local/share/workspace-worker" / f"{6:032x}" / "files").exists()
+    with monkeypatch.context() as restricted:
+        policy = home / "policy"
+        policy.write_text("[protocol \"file\"]\n\tallow = never\n")
+        restricted.setenv("GIT_CONFIG_GLOBAL", str(policy))
+        assert run(5)[0] == "failed"
+    upstream.rename(home / "offline")
+    status, output = run(3)
+    assert status == "failed" and "refresh failed" in output and str(home) not in output
+    assert not (home / ".local/share/workspace-worker" / f"{3:032x}" / "files").exists()
+    if managed:
+        git("-C", repo, "remote", "set-url", "origin", (home / "offline").as_uri())
+        assert run(4)[0] == "failed"
+    else:
+        (repo / "nested/.git").mkdir(parents=True)
+        with pytest.raises((ValueError, subprocess.CalledProcessError)):
+            setup_pc.project_fetch(repo / "nested", "example", branch)
+
+
+def test_pc_cancel_during_fetch(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "unrelated"))
+    subprocess.run(["git", "init", "-q", tmp_path], check=True, env=worker.runner.pc_git_env())
+    assert not (tmp_path / "unrelated").exists()
+    marker = tmp_path / "stopped"
+    script = """import os, signal, sys, time
+from pathlib import Path
+assert os.environ['GIT_ASKPASS'] == '/bin/false' and os.environ['GIT_TERMINAL_PROMPT'] == '0'
+def stop(*args):
+    Path(sys.argv[1]).touch()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+time.sleep(30)
+"""
+    monkeypatch.setattr(setup_pc, "project_fetch", lambda *args: ("main", [sys.executable, "-c", script, marker]))
+    monkeypatch.setattr(worker.runner, "snapshot", lambda *a, **kw: pytest.fail("Unexpected snapshot"))
+    config = dict(projects={"example": str(tmp_path)})
+    assert worker.execute(config, dict(JOB, project="example"), lambda: False, {},
+                          time.monotonic() + 0.5) == "cancelled"
+    assert marker.exists()
+
+
+def test_pc_redacts_before_output_limit():
+    result = {"output": ""}
+    key = secrets.token_urlsafe(32)
+    event = dict(type="item.completed", item=dict(type="agent_message", text=key + " " * 11970 + "ok"))
+    worker.receive(json.dumps(event), result, {"key": key})
+    assert key[-12:] not in result["output"] and result["output"].endswith("ok\n")
+    text = "a" * 65 + " " + "x." * 5966 + ".\n\nSnapshot 0123456789ab"
+    assert len(text) == 12022
+    clipped = worker.safe_output(text, {})
+    assert dispatch._text(clipped, 12000).endswith("Snapshot 0123456789ab")
+    footer = "\n\n> Snapshot 0123456789ab"
+    assert worker.safe_output("password:" + footer, {}).endswith(footer)
+    line = "a" * len(footer) + "Bearer " + "x" * 12 + "\n"
+    clipped = worker.safe_output(line.ljust(12000, ".") + footer, {})
+    assert dispatch._text(clipped, 12000).endswith(footer)
 
 
 def test_codex_usage_counts_all_turns():

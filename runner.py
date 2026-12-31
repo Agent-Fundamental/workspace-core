@@ -67,7 +67,18 @@ def projects():
     return paths
 
 
-def snapshot(repo, root, target=None, *, branch="main", checkpoint=None):
+def pc_git_env():
+    # Inherited repository overrides such as GIT_DIR take precedence over git -C.
+    env = os.environ.copy()
+    for name in ("DIR", "COMMON_DIR", "WORK_TREE", "IMPLICIT_WORK_TREE", "OBJECT_DIRECTORY",
+                 "ALTERNATE_OBJECT_DIRECTORIES", "INDEX_FILE", "GRAFT_FILE", "NAMESPACE",
+                 "REPLACE_REF_BASE", "SHALLOW_FILE", "PREFIX", "INTERNAL_SUPER_PREFIX"):
+        env.pop("GIT_" + name, None)
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    return env
+
+
+def snapshot(repo, root, target=None, *, branch="main", source_ref=None, checkpoint=None):
     if target and not ticket.valid_target(target):
         raise ValueError("Tệp nằm ngoài phạm vi cho phép.")
     base = ""
@@ -81,13 +92,17 @@ def snapshot(repo, root, target=None, *, branch="main", checkpoint=None):
             for path in gitdir.rglob("*"):
                 if path.is_symlink():
                     raise ValueError("Kho Git công ty có liên kết.")
+        env = ticket.work_environment(PROFILE / "cli") if ORG else None
+        if source_ref and not ORG:
+            # Snapshot reads stay offline, including on Git versions without GIT_NO_LAZY_FETCH.
+            env = dict(pc_git_env(), GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
         def git(*args):
             if checkpoint:
                 checkpoint()
-            env = ticket.work_environment(PROFILE / "cli") if ORG else None
             return subprocess.check_output(["git", "-C", repo, *args], env=env, stderr=subprocess.DEVNULL, timeout=10)
 
-        base = git("rev-parse", "--verify", "HEAD" if ORG else "refs/remotes/origin/" + branch).decode().strip()
+        ref = "HEAD" if ORG else (source_ref or "refs/remotes/origin/" + branch)
+        base = git("rev-parse", "--verify", ref).decode().strip()
         tree = git("ls-tree", "-rlz", base, *(["--", target] if target else []))
         total = count = 0
         for entry in tree.split(b"\0"):
@@ -400,6 +415,9 @@ import os, select, signal, sys, time
 timeout = max(0, float(sys.argv[2]) - time.monotonic()) if len(sys.argv) > 2 else None
 select.select([sys.stdin], [], [], timeout)
 try:
+    if sys.argv[3:] == ["git"]:
+        os.killpg(int(sys.argv[1]), signal.SIGTERM)
+        time.sleep(2)
     os.killpg(int(sys.argv[1]), signal.SIGKILL)
 except ProcessLookupError:
     pass
