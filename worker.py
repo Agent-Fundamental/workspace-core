@@ -43,7 +43,9 @@ def bridge(config, job, beat, result, deadline):
     machine = config["machine"]
     if not re.fullmatch(r"[\w-]{1,128}", machine, re.ASCII):
         raise ValueError("Invalid machine")
-    if time.monotonic() >= deadline or beat():
+    def stopped():
+        return time.monotonic() >= deadline or beat() or time.monotonic() >= deadline
+    if stopped():
         return "cancelled"
     def hub(path, payload=None):
         return call("cc.khoindq.com", config["hub_token"], "/api/sessions" + path, payload)
@@ -56,15 +58,17 @@ def bridge(config, job, beat, result, deadline):
     result["output"] = link = "https://cc.khoindq.com/#/s/" + sid + "\n"
     interrupt = True
     try:
-        if time.monotonic() >= deadline or beat():
+        if stopped():
             return "cancelled"
         hub(path + "/send", dict(text=job["prompt"], file_ids=[], queue=False, voice=False))
         while time.monotonic() < deadline:
-            if beat():
+            if stopped():
                 return "cancelled"
             time.sleep(3)
+            if time.monotonic() >= deadline:
+                return "cancelled"
             state = hub(path)
-            if str(state.get("machine_id", machine)) != machine or state.get("id", sid) != sid:
+            if str(state.get("machine_id", "")) != machine or state.get("id") != sid:
                 interrupt = False
                 raise ValueError("CC Hub session changed")
             messages = hub(path + "/items")["items"]

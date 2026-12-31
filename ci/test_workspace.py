@@ -313,7 +313,7 @@ def test_project_snapshot_and_draft(tmp_path, monkeypatch):
 
 
 def test_hub_bridge(monkeypatch):
-    responses = iter([{"id": "id", "machine_id": "vm"}, {}, {"status": "idle"},
+    responses = iter([{"id": "id", "machine_id": "vm"}, {}, {"status": "idle", "id": "id", "machine_id": "vm"},
                       {"items": [{"kind": "assistant", "text": "Reply"}]}])
     monkeypatch.setattr(worker, "call", lambda *args: next(responses))
     monkeypatch.setattr(worker.time, "sleep", lambda _: None)
@@ -374,3 +374,16 @@ def test_hub_cancel_before_send(monkeypatch):
     stops = iter((False, True))
     assert worker.bridge(config, JOB, lambda: next(stops), {}, deadline) == "cancelled"
     assert paths == ["/api/sessions", "/api/sessions/id/interrupt"]
+    paths.clear()
+    ticks = iter([0, 0, 0, 10])
+    monkeypatch.setattr(worker.time, "monotonic", lambda: next(ticks))
+    assert worker.bridge(config, JOB, lambda: False, {}, 5) == "cancelled"
+    assert paths == ["/api/sessions", "/api/sessions/id/interrupt"]
+
+
+def test_hub_requires_session_identity_on_poll(monkeypatch):
+    responses = iter([{"id": "id", "machine_id": "vm"}, {}, {"status": "idle"}])
+    monkeypatch.setattr(worker, "call", lambda *args: next(responses))
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    with pytest.raises(ValueError, match="session changed"):
+        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, {}, time.monotonic() + 5)

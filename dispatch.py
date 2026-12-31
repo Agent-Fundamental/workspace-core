@@ -138,9 +138,10 @@ def _create(db, p, enabled, now):
                "VALUES (?,?,?,?,?,?,?,'queued',?,?)", (key, *args, now, now))
 
 
-def request(db, payload, enabled):
+def request(db, payload, enabled, *, project=None):
     """List, create, or cancel a job and return the current public queue snapshot."""
     _require(isinstance(payload, dict), "Invalid job request.")
+    _require(project is None or _match(project, SLUG), "Invalid project.")
     action = payload.get("action")
     with _transaction(db) as now:
         if action == "create":
@@ -164,7 +165,9 @@ def request(db, payload, enabled):
                                    online=seen > now - TTL)
         jobs = db.execute(f"SELECT {PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
                           "LEFT JOIN dispatch_usage ON job_id=id "
-                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50")
+                          "WHERE (? IS NULL OR project=?) "
+                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50",
+                          (project, project))
         return dict(jobs=[_job(row) for row in jobs], targets=targets,
                     budget=dict(used=_used(db, now), limit=_limit()))
 

@@ -86,7 +86,8 @@
         ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only')) +
         ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleTimeString() : '';
       const job = state.jobs?.find(j => j.status === 'pending');
-      const key = [job?.id, document.documentElement.lang, state.routes?.[job?.agent]?.online].join(':');
+      const route = state.routes?.[job?.agent];
+      const key = [job?.id, document.documentElement.lang, route?.online].join(':');
       if (key === lastReview) return;
       lastReview = key;
       review.replaceChildren();
@@ -99,7 +100,8 @@
       node('p', card).textContent = t('Kết quả sẽ được chia sẻ với Dot.', 'Dot will see the result.');
       const run = node('button', card, 'rq-submit');
       run.textContent = t('Duyệt và gửi', 'Approve and send');
-      run.disabled = job.target === 'hub' && !state.routes[job.agent]?.online;
+      run.disabled = !route || (job.target === 'hub' && !route.online);
+      if (run.disabled) node('p', card).textContent = t('Đích chưa sẵn sàng.', 'Destination unavailable.');
       run.onclick = () => dotRequest({action:'approve', id:job.id});
       const reject = node('button', card, 'rq-stop');
       reject.textContent = t('Từ chối', 'Reject');

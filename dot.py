@@ -8,6 +8,8 @@ import time
 import dispatch
 import inventory
 
+MAX_PROPOSALS = 8
+
 
 def routes(snapshot, project):
     options = {}
@@ -75,7 +77,10 @@ class Access:
             if not self.active and action == "read":
                 return {}
 
-            snapshot = dispatch.request(db, {"action": "list"}, enabled)
+            if not self.active and action != "link":
+                raise ValueError("Expired")
+            project = self.active["project"] if self.active else data["project"]
+            snapshot = dispatch.request(db, {"action": "list"}, enabled, project=project)
             if action == "link":
                 dispatch._fields(data, {"action", "code", "project", "notes", "proposals"})
                 code, project, notes = data["code"], data["project"], data["notes"]
@@ -86,9 +91,6 @@ class Access:
                 self.active = dict(token=self.signed(code), id=secrets.token_hex(16), project=project, notes=notes,
                                    expires=now + 1800, proposals=data["proposals"], requests={})
             session = self.active
-            if not session:
-                raise ValueError("Expired")
-            project = session["project"]
             options = routes(snapshot, project)
             requests = session["requests"]
             try:
@@ -107,7 +109,9 @@ class Access:
                 existing = next((r for r in requests.values() if
                                  (r["agent"], r["minutes"], r["prompt"]) == (agent, minutes, prompt)), None)
                 if not existing:
-                    if len(requests) >= 8 or any(r["status"] == "pending" for r in requests.values()):
+                    if len(requests) >= MAX_PROPOSALS:
+                        raise ValueError("Pair again to request more jobs")
+                    if any(r["status"] == "pending" for r in requests.values()):
                         raise ValueError("Review the pending proposal first")
                     key = secrets.token_hex(16)
                     requests[key] = dict(id=key, agent=agent, target=target, minutes=minutes,
@@ -126,7 +130,7 @@ class Access:
                     if record["minutes"] + snapshot["budget"]["used"] > snapshot["budget"]["limit"]:
                         raise ValueError("Daily budget exceeded")
                     job = {k: v for k, v in record.items() if k != "status"}
-                    snapshot = dispatch.request(db, dict(job, action="create", due=0), enabled)
+                    snapshot = dispatch.request(db, dict(job, action="create", due=0), enabled, project=project)
                     record["status"] = "approved"
                 else:
                     record["status"] = "rejected"
@@ -140,6 +144,7 @@ class Access:
             activity = [{k: j[k] for k in ("target", "agent", "status", "minutes", "tokens", "usd", "updated")}
                         for j in snapshot["jobs"] if j["project"] == project and j["id"] not in requests]
             state = dict(project=project, context=context, routes=options, budget=snapshot["budget"], activity=activity,
+                         remaining=MAX_PROPOSALS - len(requests) if session["proposals"] else 0,
                          proposals=session["proposals"], jobs=visible, until=int(time.time() + session["expires"] - now))
             if guest is None:
                 state["id"] = session["id"]

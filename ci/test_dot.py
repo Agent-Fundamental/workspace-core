@@ -134,6 +134,26 @@ def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
     db.close()
 
 
+def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
+    db = sqlite3.connect(":memory:")
+    access = dot.Access()
+    token, pairing = access.start(None)
+    for i in range(51):
+        key = f"{i:032x}"
+        dispatch.request(db, dict(action="create", id=key, project="other" if i else "scratch", prompt="Test",
+                                  target="pc", agent="codex", minutes=1, due=0), {"pc"})
+        dispatch.request(db, dict(action="cancel", id=key), {"pc"})
+    monkeypatch.setattr(dot, "MAX_PROPOSALS", 1)
+    state = access.request(db, tmp_path, {"pc"}, dict(action="link", project="scratch", notes=[], proposals=True, **pairing))
+    assert len(state["activity"]) == 1 and state["remaining"] == 1
+    proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
+    job = access.request(db, tmp_path, {"pc"}, proposal, token)["jobs"][0]
+    assert access.request(db, tmp_path, {"pc"}, dict(action="reject", id=job["id"]))["remaining"] == 0
+    with pytest.raises(ValueError, match="Pair again"):
+        access.request(db, tmp_path, {"pc"}, dict(proposal, prompt="Another"), token)
+    db.close()
+
+
 def test_expiry_and_offline(tmp_path, monkeypatch):
     db = sqlite3.connect(":memory:")
     access = dot.Access()
