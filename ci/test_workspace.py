@@ -390,3 +390,17 @@ def test_hub_requires_session_identity_on_poll(monkeypatch, preflight):
     monkeypatch.setattr(worker.time, "sleep", lambda _: None)
     with pytest.raises(ValueError, match="session changed"):
         worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, {}, time.monotonic() + 5)
+
+
+def test_hub_preflight_timeout(monkeypatch):
+    paths, result = [], {}
+    def call(host, token, path, payload=None):
+        paths.append(path)
+        if path == "/api/sessions/id":
+            raise TimeoutError
+        return {"id": "id", "machine_id": "vm"}
+    monkeypatch.setattr(worker, "call", call)
+    with pytest.raises(TimeoutError):
+        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, result, time.monotonic() + 5)
+    assert result["output"].strip().endswith("/s/id")
+    assert paths == ["/api/sessions", "/api/sessions/id", "/api/sessions/id/interrupt"]

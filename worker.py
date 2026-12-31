@@ -57,11 +57,12 @@ def bridge(config, job, beat, result, deadline):
     path = "/" + sid
     def matches(state):
         return str(state.get("machine_id", "")) == machine and state.get("id") == sid
-    if not matches(hub(path)):
-        raise ValueError("CC Hub session changed")
     result["output"] = link = "https://cc.khoindq.com/#/s/" + sid + "\n"
     interrupt = True
     try:
+        if not matches(hub(path)):
+            interrupt = False
+            raise ValueError("CC Hub session changed")
         if stopped():
             return "cancelled"
         hub(path + "/send", dict(text=job["prompt"], file_ids=[], queue=False, voice=False))

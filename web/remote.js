@@ -185,9 +185,10 @@
     }) : []);
     const machine = targets?.[target.value];
     options(agent, (machine?.agents || []).map(id => [id, agents[id]]));
-    const projects = machine?.projects || (targets ? ['scratch'] : []);
+    const machinesForDot = Object.values(targets || {});
+    const projects = machine?.projects || (targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : []);
     options(project, projects.map(id => [id, id]), 'scratch');
-    allow.disabled = !agent.value || !project.value;
+    allow.disabled = !machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
     if (allow.disabled) allow.checked = false;
     const selection = JSON.stringify([target.value, project.value, projects]);
     if (targets && form.dataset.selection !== selection) {
