@@ -104,7 +104,7 @@ class Access:
                 now = time.monotonic()
                 if data["action"] == "read" and self.pending(guest, now):
                     return {"code": guest[:48]}
-                if data["action"] not in ("read", "propose", "run") or not guest or not self.matches(self.session(db, now), guest):
+                if data["action"] not in ("read", "propose", "run", "confirm") or not guest or not self.matches(self.session(db, now), guest):
                     raise PermissionError
             return self._request(db, root, enabled, data, guest)
 
@@ -174,8 +174,8 @@ class Access:
                     self.active = None
                     raise
             result_id = None
-            if action in ("propose", "run"):
-                if (action == "run") != bool(auto):
+            if action in ("propose", "run", "confirm"):
+                if (action != "propose") != bool(auto):
                     raise ValueError("Wrong approval mode")
                 fields = {"action", "agent", "prompt", "minutes"}
                 dispatch._fields(data, fields | {"slot"} if auto else fields)
@@ -186,7 +186,7 @@ class Access:
                     raise ValueError("Invalid proposal")
                 existing = next((r for r in requests.values() if r["status"] == "pending" and
                                  (r["agent"], r["minutes"], r["prompt"]) == (agent, minutes, prompt)), None)
-                if auto and data["slot"] != session["next"]:
+                if auto and (action == "confirm" or data["slot"] != session["next"]):
                     if data["slot"] not in requests:
                         raise ValueError("Stale request")
                     existing = dispatch.lookup(db, data["slot"])
@@ -224,7 +224,7 @@ class Access:
                 else:
                     record["status"] = "rejected"
 
-            if action != "read" and session["persistent"]:
+            if action not in ("read", "confirm") and session["persistent"]:
                 db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
             elif action == "link":
                 db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")

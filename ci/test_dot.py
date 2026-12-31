@@ -205,9 +205,9 @@ def test_paired_reload_retries_first_read():
         const saved = Object.keys(page.localStorage).find(k => k.startsWith('dot-unconfirmed-'));
         page.localStorage.removeItem(saved);
         page.fetch = send;
-        await assert.rejects(run(input), /No matching unconfirmed/);
-        page.localStorage.setItem(saved, 3);
+        await assert.rejects(run({...input, prompt:'other'}), /No matching unconfirmed/);
         page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).action, 'confirm');
           assert.equal(JSON.parse(options.body).slot, 3);
           return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
             slot:4, jobs:[{id:3, status:'queued'}], submitted:3})};
@@ -358,10 +358,14 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
             request(job)
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
+        with pytest.raises(ValueError, match="Stale request"):
+            request(dict(job, action="confirm"))
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         state = request(job)
         assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
         access = dot.Access(db)
         assert request(job) == state
+        assert request(dict(job, action="confirm")) == state
         dispatch.worker(db, "pc", dict(action="claim", agents=[], projects=[]))
         assert request(job)["submitted"] == state["submitted"]
         with pytest.raises(ValueError):

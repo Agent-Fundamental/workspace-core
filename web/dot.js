@@ -35,9 +35,12 @@ function clear() {
   form.reset();
   pendingHere.clear();
   if (pendingPrefix) {
-    try {
-      for (const key of Object.keys(localStorage)) if (key.startsWith(pendingPrefix)) localStorage.removeItem(key);
-    } catch { /* Browser storage may be disabled. */ }
+    for (const name of ['sessionStorage', 'localStorage']) {
+      try {
+        const storage = window[name];
+        for (const key of Object.keys(storage)) if (key.startsWith(pendingPrefix)) storage.removeItem(key);
+      } catch { /* Browser storage may be disabled. */ }
+    }
     pendingPrefix = undefined;
   }
 }
@@ -66,18 +69,21 @@ async function runJob({agent, prompt, minutes}, signal) {
 
 function pendingSlot(key) {
   let id = pendingHere.get(key);
+  try { id ??= sessionStorage.getItem(key); } catch { /* Use memory. */ }
   try { id ??= localStorage.getItem(key); } catch { /* Use this tab. */ }
   return id;
 }
 
 function hasPending() {
   if (pendingHere.size) return true;
+  try { if (Object.keys(sessionStorage).some(k => k.startsWith(pendingPrefix))) return true; } catch {}
   try { return Object.keys(localStorage).some(k => k.startsWith(pendingPrefix)); }
   catch { return false; }
 }
 
 function forgetSlot(key, id) {
   pendingHere.delete(key);
+  try { sessionStorage.removeItem(key); } catch {}
   try {
     if (localStorage.getItem(key) === id) localStorage.removeItem(key);
   } catch { /* Storage is optional. */ }
@@ -181,7 +187,10 @@ async function request(payload, signal, start, retry) {
       if (!latest.remaining || !latest.routes[payload.agent]) throw Error('Only retry an unconfirmed request.');
       payload.slot = latest.slot;
       try { localStorage.setItem(key, payload.slot); } catch { pendingHere.set(key, payload.slot); }
+    } else {
+      payload.action = 'confirm';
     }
+    try { sessionStorage.setItem(key, payload.slot); } catch { pendingHere.set(key, payload.slot); }
     return send(payload, signal, start, key);
   });
 }
@@ -196,8 +205,9 @@ async function send(payload, signal, start, key) {
     });
     if (!reply.ok) {
       if (reply.status >= 500 || reply.status === 429) throw Error('Temporarily unavailable. Try again shortly.');
-      if (reply.status === 400 && ['propose', 'run'].includes(payload.action)) {
+      if (reply.status === 400 && ['propose', 'run', 'confirm'].includes(payload.action)) {
         if (key) forgetSlot(key, payload.slot);
+        if (payload.action === 'confirm') throw Error('No matching job found. Check Jobs before submitting again.');
         throw Error('Request declined. Refresh to check the policy, jobs and remaining budget.');
       }
       clear();

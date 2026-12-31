@@ -42,7 +42,7 @@ From the repository root, install the authoring SDK with `npm install --no-save 
 5. For a trusted browser, select **30 days**. The same browser cookie keeps access across restarts until the fixed expiry. No notes are shared. Up to eight requests per UTC day, subject to the shared minutes budget. **Auto-approve** enables `run_job` for the chosen PC agent, project and minutes cap (1-10). Any prompt in that scope can run without further review. Use a disposable project. Dot can read its latest eight jobs including output and usage. If the connection drops, check Jobs before sending again.
 6. Use **Revoke access** in Work to disconnect. One browser can be paired at a time. If its cookies are cleared, revoke before pairing again. Changing the Web origin or configured key hashes invalidates persistent access. Approved jobs remain in the queue. Stop them separately in Work. Revocation cannot recall data already read. PC jobs can wait offline. Claude requires an online Hub worker and individual approval.
 
-Unconfirmed submissions use a retry ID and a digest of the request in browser storage. With storage disabled or full, retries only keep that ID in the same tab until reload. Check Jobs before resending an uncertain request. Replaying an older ID confirms submission without disclosing results outside the latest eight jobs.
+Unconfirmed submissions keep a retry ID and a digest of the request in browser storage. A retry with a saved ID only checks whether the job was accepted. With storage disabled or full, IDs may only survive in the same tab until reload. Check Jobs before resending an uncertain request. Replaying an older ID confirms submission without disclosing results outside the latest eight jobs.
 
 ## Update a paired PC
 
