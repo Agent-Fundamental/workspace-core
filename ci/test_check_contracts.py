@@ -14,10 +14,13 @@ def _x1(text, path="x.yaml"):
 
 def test_x1_flags_latest_and_missing_tag():
     for image in ("nginx:latest", "nginx", "nginx:", "registry.local:5000/app"):
-        assert _x1(f"image: {image}")
+        assert _x1(f"image: '{image}'")
         assert _x1(f"FROM {image}", "Dockerfile")
         assert _x1(f"from --platform=linux/amd64 {image}", "Dockerfile")
-    assert _x1("image:\n  alpine:latest")
+    assert _x1("image:\n  # pinned?\n  alpine:latest")
+    assert not _x1("run: |\n  SELECT *\n  FROM users")
+    assert not _x1("matrix:\n  image:\n    - alpine:3.20")
+    assert _x1("matrix:\n  image:\n    - alpine:latest")
     assert _x1("dockerfile_inline: |\n  FROM alpine:latest")
     assert _x1("FROM alpine", "build/prod")
     assert not _x1("from pathlib import Path", "test_dockerfile.py")

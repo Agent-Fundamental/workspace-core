@@ -28,13 +28,41 @@ try:
 except (OSError, yaml.YAMLError) as exc:
     sys.exit(f"FAIL contracts/rules.yml - {exc}")
 
-IMAGE_RE = re.compile(
-    r"^[ \t]*-?[ \t]*(?:image:\s*|(?i:FROM)[ \t]+(?!\S+[ \t]+import\b)(?:--platform=\S+[ \t]+)?)"
-    r"['\"]?([^'\"\s#]+)", re.M)
+FROM_RE = re.compile(r"^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?['\"]?([^'\"\s#]+)", re.M | re.I)
+
+
+def images(path, text):
+    suffix = pathlib.Path(path).suffix.lower()
+    if suffix not in (".yaml", ".yml"):
+        if suffix not in (".py", ".json", ".md", ".sql", ".sh"):
+            yield from FROM_RE.findall(text)
+        return
+    try:
+        nodes = list(yaml.compose_all(text, Loader=yaml.BaseLoader))
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ValueError("Invalid YAML in " + str(path)) from exc
+    seen = set()
+    while nodes:
+        node = nodes.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        if isinstance(node, yaml.SequenceNode):
+            nodes.extend(node.value)
+        if isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                nodes.append(value)
+                if key.value == "image":
+                    items = value.value if isinstance(value, yaml.SequenceNode) else [value]
+                    for item in items:
+                        if isinstance(item, yaml.ScalarNode):
+                            yield item.value.strip()
+                if key.value == "dockerfile_inline" and isinstance(value, yaml.ScalarNode):
+                    yield from FROM_RE.findall(value.value)
 
 
 def x1_no_floating_image_tags(path, text):
-    for img in IMAGE_RE.findall(text):
+    for img in images(path, text):
         if "@sha256:" in img:
             continue
         name, _, tag = img.rpartition(":")
