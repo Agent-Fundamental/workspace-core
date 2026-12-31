@@ -336,3 +336,41 @@ def test_company_profiles(tmp_path, monkeypatch):
     (a / "settings.json").symlink_to(b / "settings.json")
     with pytest.raises(ValueError):
         modes.load("first")
+
+
+def test_bridge_rejects_machine_mismatch(monkeypatch):
+    paths = []
+
+    def fake_call(host, token, path, payload=None):
+        paths.append(path)
+        return {"id": "id", "machine_id": "other"}
+
+    monkeypatch.setattr(worker, "call", fake_call)
+
+    with pytest.raises(ValueError):
+        worker.bridge(
+            config=dict(machine="vm", hub_token="fake", models={}),
+            job=dict(prompt="public"),
+            beat=lambda: False,
+            result={},
+            deadline=time.monotonic() + 5,
+        )
+
+    assert paths == ["/api/sessions"]
+
+
+def test_hub_cancel_before_send(monkeypatch):
+    paths = []
+
+    def fake_call(host, token, path, payload=None):
+        paths.append(path)
+        return {"id": "id", "machine_id": "vm"}
+
+    monkeypatch.setattr(worker, "call", fake_call)
+    config = dict(machine="vm", hub_token="test", models={})
+    deadline = time.monotonic() + 5
+    assert worker.bridge(config, JOB, lambda: True, {}, deadline) == "cancelled"
+    assert not paths
+    stops = iter((False, True))
+    assert worker.bridge(config, JOB, lambda: next(stops), {}, deadline) == "cancelled"
+    assert paths == ["/api/sessions", "/api/sessions/id/interrupt"]

@@ -3,6 +3,7 @@
 (() => {
   let root, form, target, agent, project, prompt, minutes, due, submit, list, empty, budget, feedback, connection;
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
+  let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   const cards = new Map();
   const labels = [];
   const states = {
@@ -33,11 +34,89 @@
     return node(tag, wrap);
   }
 
+  function mountDot() {
+    dotPanel = node('details', root, 'rq-dot');
+    label(node('summary', dotPanel), 'Kết nối Dot', 'Connect Dot');
+    dotStatus = node('p', dotPanel, 'rq-message');
+    dotStatus.setAttribute('role', 'status');
+    pairing = node('form', dotPanel, 'rq-panel');
+    label(node('small', pairing), 'Bảo Dot mở địa chỉ sau trong trình duyệt cloud.', 'Ask Dot to open this URL in its cloud browser.');
+    node('code', pairing).textContent = location.origin + '/dot';
+    code = field(pairing, 'input', 'Mã từ Dot', 'Code from Dot');
+    Object.assign(code, {required: true, maxLength: 16, pattern: '[a-fA-F0-9]{16}', autocomplete: 'off'});
+    label(node('small', pairing), 'Chọn dự án và ghi chú bên dưới. Dot đọc được ghi chú, trạng thái và mức dùng trong 30 phút.',
+      'Select a project and notes below. Dot can read those notes, activity and usage for 30 minutes.');
+    const check = node('label', pairing, 'rq-permission');
+    allow = node('input', check);
+    allow.type = 'checkbox';
+    label(node('span', check), 'Cho phép đề xuất việc, duyệt từng lần', 'Allow proposals with individual approval');
+    label(node('button', pairing, 'rq-submit'), 'Ghép đôi', 'Pair');
+    pairing.onsubmit = event => {
+      event.preventDefault();
+      const notes = window.inventoryUI.ids();
+      const names = window.inventoryUI.selectedTitles().join(', ') || t('Không có ghi chú', 'No notes');
+      const scope = allow.checked ? t('Cho đề xuất việc', 'Allow proposals') : t('Chỉ đọc', 'Read only');
+      if (!project.value || !confirm([project.value, names, scope, '30 min'].join('\n'))) return;
+      dotRequest({action:'link', code:code.value.toLowerCase(), project:project.value, notes, proposals:allow.checked});
+    };
+    access = node('div', dotPanel);
+    access.hidden = true;
+    review = node('div', access);
+    const revoke = label(node('button', access, 'rq-link'), 'Ngắt kết nối', 'Revoke access');
+    revoke.onclick = () => dotRequest({action:'revoke', id:access.dataset.id});
+    dotPanel.ontoggle = () => { if (dotPanel.open) dotRequest(); };
+  }
+
+  async function dotRequest(payload = {action:'read'}) {
+    if (dotBusy) return;
+    const check = ++dotGeneration;
+    dotBusy = payload.action !== 'read';
+    try {
+      const state = await api('/api/dot', payload);
+      if (check !== dotGeneration) return;
+      if (payload.action === 'approve') schedule(0);
+      if (payload.action === 'link') {
+        pairing.reset();
+        window.inventoryUI.reset();
+      }
+      pairing.hidden = !!state.id;
+      access.hidden = !state.id;
+      access.dataset.id = state.id || '';
+      dotStatus.textContent = state.id ? state.project + ' · ' + (state.proposals
+        ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only')) +
+        ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleTimeString() : '';
+      const job = state.jobs?.find(j => j.status === 'pending');
+      const key = [job?.id, document.documentElement.lang, state.routes?.[job?.agent]?.online].join(':');
+      if (key === lastReview) return;
+      lastReview = key;
+      review.replaceChildren();
+      if (!job) return;
+      dotPanel.open = true;
+      const card = node('article', review, 'rq-card');
+      node('span', card, 'rq-top').textContent = [machines[job.target], agents[job.agent], job.project,
+        job.minutes + ' min'].join(' / ');
+      node('pre', card).textContent = job.prompt;
+      node('p', card).textContent = t('Kết quả sẽ được chia sẻ với Dot.', 'Dot will see the result.');
+      const run = node('button', card, 'rq-submit');
+      run.textContent = t('Duyệt và gửi', 'Approve and send');
+      run.disabled = job.target === 'hub' && !state.routes[job.agent]?.online;
+      run.onclick = () => dotRequest({action:'approve', id:job.id});
+      const reject = node('button', card, 'rq-stop');
+      reject.textContent = t('Từ chối', 'Reject');
+      reject.onclick = () => dotRequest({action:'reject', id:job.id});
+    } catch (error) {
+      if (check === dotGeneration) dotStatus.textContent = error.message;
+    } finally {
+      if (check === dotGeneration) dotBusy = false;
+    }
+  }
+
   function mount() {
     root = document.getElementById('remote-view');
     const header = node('header', root, 'rq-header');
     label(node('h1', header), 'Hàng đợi', 'Job queue');
     budget = node('p', header, 'rq-budget');
+    mountDot();
     form = node('form', root, 'rq-panel');
     label(node('h2', form), 'Tác vụ mới', 'New job');
     const fields = node('div', form, 'rq-fields');
@@ -241,6 +320,7 @@
       snapshot = data;
       connection.textContent = '';
       render();
+      dotRequest();
       schedule(data.jobs.some(job => ['queued', 'running', 'stopping'].includes(job.status)) ? 3000 : 10000);
     } catch (error) {
       if (request !== generation) return;

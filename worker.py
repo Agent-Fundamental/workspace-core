@@ -43,36 +43,41 @@ def bridge(config, job, beat, result, deadline):
     machine = config["machine"]
     if not re.fullmatch(r"[\w-]{1,128}", machine, re.ASCII):
         raise ValueError("Invalid machine")
+    if time.monotonic() >= deadline or beat():
+        return "cancelled"
     def hub(path, payload=None):
         return call("cc.khoindq.com", config["hub_token"], "/api/sessions" + path, payload)
     session = hub("", dict(machine_id=machine, chat=True, mode="normal", effort="",
                            model=config["models"].get("claude", "")))
     sid = session["id"]
-    if not re.fullmatch("[a-zA-Z0-9_]{1,128}", sid) or str(session.get("machine_id")) != machine:
+    if not isinstance(sid, str) or not re.fullmatch("[a-zA-Z0-9_]{1,128}", sid) or str(session.get("machine_id", "")) != machine:
         raise ValueError("Unrecognized CC Hub session")
     path = "/" + sid
     result["output"] = link = "https://cc.khoindq.com/#/s/" + sid + "\n"
-    if beat():
-        return "cancelled"
-    finished = False
+    interrupt = True
     try:
+        if time.monotonic() >= deadline or beat():
+            return "cancelled"
         hub(path + "/send", dict(text=job["prompt"], file_ids=[], queue=False, voice=False))
         while time.monotonic() < deadline:
             if beat():
                 return "cancelled"
             time.sleep(3)
             state = hub(path)
+            if str(state.get("machine_id", machine)) != machine or state.get("id", sid) != sid:
+                interrupt = False
+                raise ValueError("CC Hub session changed")
             messages = hub(path + "/items")["items"]
-            replies = [m["text"] for m in messages if m["kind"] == "assistant"]
+            replies = [m["text"] for m in messages if m["kind"] == "assistant" and isinstance(m.get("text"), str)]
             result["output"] = link + runner.clean("\n".join(replies))[-11600:]
             if state["status"] in ("ended", "error") or any(m["kind"] == "error" for m in messages):
                 return "failed"
             if state["status"] == "idle" and replies and not state.get("bg"):
-                finished = True
+                interrupt = False
                 return "done"
         return "cancelled"
     finally:
-        if not finished:
+        if interrupt:
             hub(path + "/interrupt", {})
 
 
@@ -235,6 +240,9 @@ def main():
     setup_keys.origin(config["url"])
     if config["role"] != args.role or not re.fullmatch("[a-zA-Z0-9_-]{43}", config["key"]):
         raise SystemExit("Invalid configuration.")
+    if args.role == "hub-api" and (not re.fullmatch(r"[\w-]{1,128}", config.get("machine", ""), re.ASCII)
+                                   or not config.get("hub_token") or config["hub_token"] == config["key"]):
+        raise SystemExit("Set a dedicated machine ID and a separate CC Hub API token before claiming jobs.")
     lock = (setup_keys.HOME / (args.role.split("-")[0] + ".lock")).open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

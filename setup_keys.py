@@ -43,7 +43,13 @@ def main():
     config = dict(url=url, key=key, role=role, projects={}, models={})
     if role == "hub-api":
         config["machine"] = input("Dedicated CC Hub machine ID > ").strip()
+        if not re.fullmatch(r"[\w-]{1,128}", config["machine"], re.ASCII):
+            raise ValueError("Invalid machine ID.")
+        if input("Confirm the VM is private and not shared (yes/no) > ").strip() != "yes":
+            raise SystemExit("Use a dedicated machine only.")
         config["hub_token"] = getpass("CC Hub API token > ").strip()
+        if not config["hub_token"] or config["hub_token"] == key:
+            raise ValueError("Use a separate CC Hub API token.")
     path = HOME / (role + ".json")
     with path.open("x") as stream:
         json.dump(config, stream, indent=2)

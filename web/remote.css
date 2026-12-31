@@ -24,6 +24,11 @@
   gap: 8px 16px;
 }
 .rq-header { margin-bottom: 20px; }
+.rq-dot { margin: -8px 0 12px; overflow-wrap: anywhere; }
+.rq-dot summary { cursor: pointer; color: var(--green); padding: 10px 0; }
+.rq-dot .rq-permission { display: flex; align-items: center; gap: 10px; }
+.rq-dot input[type=checkbox] { width: 18px; min-height: 18px; accent-color: var(--green); }
+.rq-dot .rq-stop { margin-inline-start: 12px; }
 .rq-budget, .rq-state {
   border-radius: 20px;
   padding: 5px 12px;

@@ -346,7 +346,10 @@
     for (const node of document.querySelectorAll('[data-inventory-vi]'))
       node.textContent = t(node.dataset.inventoryVi, node.dataset.inventoryEn);
   }
-  window.inventoryUI = {load, translate, picker, ids, reset, suggest};
+  function selectedTitles() {
+    return ids().map(id => items.find(item => item.id === id).title);
+  }
+  window.inventoryUI = {load, translate, picker, ids, selectedTitles, reset, suggest};
   if (view) {
     new MutationObserver(() => { if (!view.hidden) load(); }).observe(view, {attributes: true, attributeFilter: ['hidden']});
     if (!view.hidden) load();

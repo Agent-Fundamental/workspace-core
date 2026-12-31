@@ -103,6 +103,14 @@ def _job(row):
     return job
 
 
+def lookup(db, key):
+    row = db.execute(f"SELECT {PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
+                     "LEFT JOIN dispatch_usage ON job_id=id WHERE id=?", (key,)).fetchone()
+    if not row:
+        raise ValueError("Unknown job")
+    return _job(row)
+
+
 def _create(db, p, enabled, now):
     _fields(p, {"action", "id", "target", "agent", "project", "prompt", "due", "minutes"})
     key = _id(p)
