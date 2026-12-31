@@ -4,6 +4,8 @@ import hashlib
 import os
 import secrets
 import sqlite3
+import subprocess
+import sys
 import time
 
 import httpx
@@ -14,6 +16,7 @@ import dispatch
 import gateway
 import modes
 import worker
+import ticket
 
 
 JOB = dict(action="create", id="a" * 32, target="pc", project="scratch", agent="codex",
@@ -94,20 +97,47 @@ def test_schedule_limit_lease_and_loss(monkeypatch):
         assert dispatch.worker(db, "pc", CLAIM)["job"] is None
 
 
+def test_guards(tmp_path):
+    assert ticket.rendered("a", "a") == "a\n"
+    assert ticket.rendered("a", "a\r\n") == "a\r\n"
+    check = subprocess.run([sys.executable, "ci/check_runtime.py", "unknown"], capture_output=True)
+    assert check.returncode and b"Unknown runtime check" in check.stderr
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"],
+                          start_new_session=True) as agent:
+        with subprocess.Popen([sys.executable, "-ISB", "-c", worker.runner.GUARD, str(agent.pid),
+                               str(time.monotonic() + 0.1)], stdin=subprocess.PIPE) as guard:
+            assert guard.wait(timeout=4) == 0
+            assert agent.wait(timeout=2) < 0
+
+
 def test_pc_worker(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path))
     executable = tmp_path / "codex"
     executable.write_text("#!/bin/sh\nprintf '%s\\n' " +
-                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}'\n""")
+                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY"}}'\n""".replace("KEY", "x"*43))
     executable.chmod(0o700)
     monkeypatch.setattr(worker.runner, "MODELS", {})
     with closing(sqlite3.connect(":memory:")) as db:
-        monkeypatch.setattr(worker, "call", lambda host, key, path, payload: dispatch.worker(db, "pc", payload))
+        attempts = []
+        def simulate(host, key, path, payload):
+            response = dispatch.worker(db, "pc", payload)
+            attempts.append(payload["action"])
+            if attempts.count("finish") == 1:
+                raise OSError("Response lost")
+            return response
+        monkeypatch.setattr(worker, "call", simulate)
+        monkeypatch.setattr(worker.time, "sleep", lambda _: None)
         dispatch.request(db, JOB, {"pc"})
         assert worker.once(dict(role="pc", url="https://desk.example.org", key="test", projects={}, models={}))
         job = dispatch.request(db, dict(action="list"), {"pc"})["jobs"][0]
-        assert job["status"] == "done" and job["output"].strip() == "Ready"
+        assert job["status"] == "done" and job["output"].strip() == "Ready [redacted]"
+        assert attempts.count("claim") == 1 and attempts.count("finish") == 2
+        params = dict(agent="codex", events=[dict(text="test")])
+        assert "-p" not in worker.runner.command(params)[0]
+        (tmp_path / ".codex").mkdir()
+        (tmp_path / ".codex/worker.config.toml").touch()
+        assert "-p" in worker.runner.command(params)[0]
 
 
 def test_hub_bridge(monkeypatch):

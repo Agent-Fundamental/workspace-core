@@ -34,6 +34,9 @@ def run(check, timeout=90):
 
 def main():
     want = set(sys.argv[1:])
+    unknown = want - {c["id"] for c in CHECKS}
+    if unknown:
+        sys.exit("Unknown runtime check " + ", ".join(sorted(unknown)))
     bad = 0
     for c in CHECKS:
         if want and c["id"] not in want:

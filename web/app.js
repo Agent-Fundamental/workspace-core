@@ -230,7 +230,7 @@ async function reopenDraft(id) {
   setBusy(true);
   try {
     const {draft: latest} = await api('/api/draft', {id});
-    if (!latest) throw Error('Không còn tìm thấy bản nháp này trên máy.');
+    if (!latest) throw Error('Không còn tìm thấy bản nháp này.');
     setBusy(false);
     if (!canLeave()) return;
     const index = state.library.drafts.findIndex(item => item.id === id);
@@ -507,7 +507,7 @@ async function save() {
     if (newerEdits) {
       state.dirty = true;
       $('save-state').textContent = t('Còn thay đổi chưa lưu', 'Unsaved changes');
-    } else notify(t('Đã lưu bản nháp trên máy.', 'Draft saved on this Mac.'));
+    } else notify(t('Đã lưu bản nháp.', 'Draft saved.'));
     return !newerEdits;
   } catch (error) {
     if (pendingSave !== payload || error.busy) pendingSave = previousSave;

@@ -267,7 +267,8 @@ def command(job, context=""):
     if ORG:
         return modes.company_command(job["agent"], model, PROFILE / "cli"), prompt + "\n"
     if job["agent"] == "codex":
-        return ["codex", "exec", "-p", "worker", "--ignore-user-config", *(["-m", model] if model else []), "--json", "--ephemeral", "--skip-git-repo-check",
+        profile = ["-p", "worker"] if (Path.home() / ".codex/worker.config.toml").is_file() else []
+        return ["codex", "exec", *profile, "--ignore-user-config", *(["-m", model] if model else []), "--json", "--ephemeral", "--skip-git-repo-check",
                 "-c", 'permissions.desk={filesystem={":minimal"="read",":workspace_roots"="write"},network={enabled=false}}',
                 "-c", "model_auto_compact_token_limit=150000", "-c", 'default_permissions="desk"', "-c", 'approval_policy="never"', "-"], prompt
     return ["agy", "--mode", "plan", "--disable-slash-commands", "--model", model, "--sandbox", "--input-format", "stream-json",
@@ -316,8 +317,9 @@ def notify_group(proc, sig):
 
 # This pipe closes even if the desk is killed while the worker group is suspended.
 GUARD = """
-import os, signal, sys
-sys.stdin.buffer.read(1)
+import os, select, signal, sys, time
+timeout = max(0, float(sys.argv[2]) - time.monotonic()) if len(sys.argv) > 2 else None
+select.select([sys.stdin], [], [], timeout)
 try:
     os.killpg(int(sys.argv[1]), signal.SIGKILL)
 except ProcessLookupError:

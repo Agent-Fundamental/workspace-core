@@ -126,8 +126,16 @@ def python_script(path):
     return args + [str(path)]
 
 
+def rendered(text, before):
+    content = text.replace("\r\n", "\n") + "\n"
+    if "\r\n" in before and "\n" not in before.replace("\r\n", ""):
+        return content.replace("\n", "\r\n")
+    return content
+
+
 def check(text, before, name, gate):
-    if (not text.strip() or text.strip() == before.strip() or len(text.encode()) >= 16000
+    content = rendered(text, before)
+    if (not text.strip() or content == before or len(content.encode()) > 16000
             or delivery.PRIVATE.search(text) or "\0" in text):
         return False, "Expected a changed, non-sensitive text file of at most 16 KB."
     try:
@@ -229,9 +237,7 @@ def run(data):
     if (file_text(root / "files", name) != before or file_text(root / "before", name) != before):
         raise ValueError("Input file changed during review.")
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = result["artifact"].replace("\r\n", "\n") + "\n"
-    if "\r\n" in before and "\n" not in before.replace("\r\n", ""):
-        content = content.replace("\n", "\r\n")
+    content = rendered(result["artifact"], before)
     if len(content.encode()) > 16000:
         raise ValueError("Tệp vượt giới hạn 16 KB.")
     path.write_bytes(content.encode())

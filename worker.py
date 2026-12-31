@@ -123,8 +123,6 @@ def execute(config, job, beat, result, deadline):
     else:
         runner.MODELS = {agent: model}
         argv, data = runner.command(dict(agent=agent, events=[dict(text=job["prompt"])]))
-        if agent == "codex":
-            del argv[2:4]  # A fresh PC has no user-installed worker profile.
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "USER", "TERM") if k in os.environ}
     if beat() or time.monotonic() >= deadline:
         return "cancelled"
@@ -133,7 +131,10 @@ def execute(config, job, beat, result, deadline):
         stream.seek(0)
         proc = subprocess.Popen(argv, stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 cwd=root / "files", env=env, start_new_session=True)
+        guard = None
         try:
+            guard = subprocess.Popen([sys.executable, "-ISB", "-c", runner.GUARD, str(proc.pid), str(deadline)],
+                                     stdin=subprocess.PIPE, env=env, start_new_session=True)
             selector.register(proc.stdout, selectors.EVENT_READ)
             next_update = time.monotonic() + 4
             pending = b""
@@ -160,8 +161,12 @@ def execute(config, job, beat, result, deadline):
                     receive(line, result)
             return "cancelled"
         finally:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
+            if guard is not None:
+                guard.stdin.close()
+                guard.wait()
+            if guard is None or guard.returncode:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
             proc.stdout.close()
             (root / "prompt").unlink(missing_ok=True)
@@ -179,7 +184,16 @@ def once(config):
             for key in ("key", "hub_token"):
                 if config.get(key):
                     payload["output"] = payload["output"].replace(config[key], "[redacted]")
-        return call(config["url"][8:], config["key"], "/worker", payload)
+            output = runner.clean(payload["output"].replace("\0", ""))
+            payload["output"] = dispatch.KEY_TEXT.sub("[redacted]", output)[-12000:]
+        retries = 3 if payload["action"] == "finish" else 0
+        for attempt in range(retries + 1):
+            try:
+                return call(config["url"][8:], config["key"], "/worker", payload)
+            except (OSError, HTTPException):
+                if attempt == retries:
+                    raise
+                time.sleep(2 ** attempt)
     job = send(action="claim", projects=projects, agents=agents)["job"]
     if not job:
         return False

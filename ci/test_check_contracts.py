@@ -16,12 +16,14 @@ def test_x1_flags_latest_and_missing_tag():
     for image in ("nginx:latest", "nginx", "nginx:", "registry.local:5000/app"):
         assert _x1(f"image: {image}")
         assert _x1(f"FROM {image}")
+        assert _x1(f"from --platform=linux/amd64 {image}")
     assert _x1("  - image: 'quay.io/strimzi/kafka:latest'")
 
 
 def test_x1_passes_pinned():
     for image in ("nginx:1.27.1", "registry.local:5000/app:1.2.3", "app@sha256:0123abcd"):
         assert not _x1(f"image: {image}")
+        assert not _x1(f"FROM --platform=$TARGETPLATFORM {image} AS base")
 
 
 def test_every_rule_in_yml_has_evaluator():

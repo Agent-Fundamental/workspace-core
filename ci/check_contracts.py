@@ -28,7 +28,7 @@ try:
 except (OSError, yaml.YAMLError) as exc:
     sys.exit(f"FAIL contracts/rules.yml - {exc}")
 
-IMAGE_RE = re.compile(r"^\s*-?\s*(?:image:\s*|FROM\s+)['\"]?([^'\"\s#]+)", re.M)
+IMAGE_RE = re.compile(r"^\s*-?\s*(?:image:\s*|(?i:FROM)[ \t]+(?:--platform=\S+[ \t]+)?)['\"]?([^'\"\s#]+)", re.M)
 
 
 def x1_no_floating_image_tags(path, text):

@@ -11,6 +11,7 @@ import delivery
 
 
 AGENTS = {"pc": ("codex", "gemini"), "hub": ("claude",)}
+KEY_TEXT = re.compile(r"(?<![\w-])[\w-]{43}(?![\w-])", re.ASCII)
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}")
 PUBLIC = "id,target,agent,project,prompt,due,minutes,status,created,updated,output,tokens,usd"
 ACTIVE = "status IN ('running','stopping')"
@@ -41,7 +42,7 @@ def _text(value, limit):
     _require(isinstance(value, str) and len(value) <= limit and "\0" not in value,
              "Invalid job text.")
     value.encode("utf-8")
-    _require(not delivery.PRIVATE.search(value) and not re.search(r"(?<![\w-])[\w-]{43}(?![\w-])", value, re.ASCII), "Job text contains private data.")
+    _require(not delivery.PRIVATE.search(value) and not KEY_TEXT.search(value), "Job text contains private data.")
     return value
 
 
