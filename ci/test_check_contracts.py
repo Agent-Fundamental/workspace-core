@@ -17,7 +17,10 @@ def test_x1_flags_latest_and_missing_tag():
         assert _x1(f"image: {image}")
         assert _x1(f"FROM {image}", "Dockerfile")
         assert _x1(f"from --platform=linux/amd64 {image}", "Dockerfile")
-    assert not _x1("from pathlib import Path", "task.py")
+    assert _x1("image:\n  alpine:latest")
+    assert _x1("dockerfile_inline: |\n  FROM alpine:latest")
+    assert _x1("FROM alpine", "build/prod")
+    assert not _x1("from pathlib import Path", "test_dockerfile.py")
     assert not _x1("shell: python\nrun: |\n  from pathlib import Path")
     assert _x1("  - image: 'quay.io/strimzi/kafka:latest'")
 

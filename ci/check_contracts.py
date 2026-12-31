@@ -28,19 +28,13 @@ try:
 except (OSError, yaml.YAMLError) as exc:
     sys.exit(f"FAIL contracts/rules.yml - {exc}")
 
-IMAGE_RE = re.compile(r"^[ \t]*-?[ \t]*image:[ \t]*['\"]?([^'\"\s#]+)", re.M)
-FROM_RE = re.compile(r"^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?['\"]?([^'\"\s#]+)", re.M | re.I)
+IMAGE_RE = re.compile(
+    r"^[ \t]*-?[ \t]*(?:image:\s*|(?i:FROM)[ \t]+(?!\S+[ \t]+import\b)(?:--platform=\S+[ \t]+)?)"
+    r"['\"]?([^'\"\s#]+)", re.M)
 
 
 def x1_no_floating_image_tags(path, text):
-    file = pathlib.Path(path)
-    if file.suffix.lower() in (".yaml", ".yml"):
-        pattern = IMAGE_RE
-    elif "dockerfile" in file.name.lower() or "containerfile" in file.name.lower():
-        pattern = FROM_RE
-    else:
-        return
-    for img in pattern.findall(text):
+    for img in IMAGE_RE.findall(text):
         if "@sha256:" in img:
             continue
         name, _, tag = img.rpartition(":")
