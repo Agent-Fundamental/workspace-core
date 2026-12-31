@@ -28,12 +28,13 @@ try:
 except (OSError, yaml.YAMLError) as exc:
     sys.exit(f"FAIL contracts/rules.yml - {exc}")
 
-FROM_RE = re.compile(r"^[ \t]*FROM[ \t]+(?:--platform=\S+[ \t]+)?['\"]?([^'\"\s#]+)", re.M | re.I)
+FROM_RE = re.compile(r"^[ \t]*FROM(?![ \t]+\S+[ \t]+import\b)[ \t]+(?:--platform=\S+[ \t]+)?['\"]?([^'\"\s#]+)", re.M | re.I)
 
 
 def images(path, text):
-    suffix = pathlib.Path(path).suffix.lower()
-    if suffix not in (".yaml", ".yml"):
+    file = pathlib.Path(path)
+    suffix = file.suffix.lower()
+    if suffix not in (".yaml", ".yml") and file.name != "Kustomization":
         if suffix not in (".py", ".json", ".md", ".sql", ".sh"):
             yield from FROM_RE.findall(text)
         return
@@ -57,8 +58,12 @@ def images(path, text):
                     for item in items:
                         if isinstance(item, yaml.ScalarNode):
                             yield item.value.strip()
-                if key.value == "dockerfile_inline" and isinstance(value, yaml.ScalarNode):
+                if not isinstance(value, yaml.ScalarNode):
+                    continue
+                if key.value == "dockerfile_inline" or (key.value == "run" and "<<" in value.value):
                     yield from FROM_RE.findall(value.value)
+                if key.value == "patch" and file.stem.lower() == "kustomization":
+                    yield from images("patch.yaml", value.value)
 
 
 def x1_no_floating_image_tags(path, text):

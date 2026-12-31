@@ -24,6 +24,9 @@ def test_x1_flags_latest_and_missing_tag():
     assert _x1("dockerfile_inline: |\n  FROM alpine:latest")
     assert _x1("FROM alpine", "build/prod")
     assert not _x1("from pathlib import Path", "test_dockerfile.py")
+    assert not _x1("#!/usr/bin/python3\nfrom pathlib import Path", "build/tool")
+    assert _x1("run: |\n  cat <<EOF > Dockerfile\n  FROM alpine:latest\n  EOF")
+    assert _x1("patches:\n  - patch: |\n      image: nginx:latest", "Kustomization")
     assert not _x1("shell: python\nrun: |\n  from pathlib import Path")
     assert _x1("  - image: 'quay.io/strimzi/kafka:latest'")
 
