@@ -30,8 +30,8 @@ except (OSError, yaml.YAMLError) as exc:
 
 FROM_RE = re.compile(r"^[ \t]*FROM(?![ \t]+\S+[ \t]+import\b)[ \t]+(?:--platform=\S+[ \t]+)?"
                      r"['\"]?([^'\"\s#]+)['\"]?(?:[ \t]+AS[ \t]+([\w.-]+))?", re.M | re.I)
-HEREDOC = re.compile(r"""(?<!<)<<-?(?!<)[ \t]*['"]?([\w.-]+)['"]?[^\n]*\n"""
-                     r"(.*?)^[ \t]*\1[ \t]*\r?$", re.M | re.S)
+HEREDOC = re.compile(r"""(?<!<)<<(?!<)(?P<strip>-)?[ \t]*['"]?(?P<end>[\w.-]+)['"]?[^\n]*\n"""
+                     r"(?P<body>.*?)^(?(strip)\t*)(?P=end)\r?$", re.M | re.S)
 DOCKER_HEREDOC = re.compile(r"^[ \t]*(?i:RUN|COPY|ADD)\b[^\n]*?" + HEREDOC.pattern, re.M | re.S)
 
 
@@ -77,7 +77,7 @@ def images(path, text):
                     yield from docker_images(value.value)
                 if key.value == "run":
                     for block in HEREDOC.finditer(value.value):
-                        yield from docker_images(block[2])
+                        yield from docker_images(block["body"])
                 if key.value == "patch" and file.stem.lower() == "kustomization":
                     yield from images("patch.yaml", value.value)
 
