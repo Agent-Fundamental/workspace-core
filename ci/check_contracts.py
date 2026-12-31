@@ -30,11 +30,14 @@ except (OSError, yaml.YAMLError) as exc:
 
 FROM_RE = re.compile(r"^[ \t]*FROM(?![ \t]+\S+[ \t]+import\b)[ \t]+(?:--platform=\S+[ \t]+)?"
                      r"['\"]?([^'\"\s#]+)['\"]?(?:[ \t]+AS[ \t]+([\w.-]+))?", re.M | re.I)
+HEREDOC = re.compile(r"""(?<!<)<<(?!<)(?P<strip>-)?[ \t]*['"]?(?P<end>[\w.-]+)['"]?[^\n]*\n"""
+                     r"(?P<body>.*?)^(?(strip)\t*)(?P=end)\r?$", re.M | re.S)
+DOCKER_HEREDOC = re.compile(r"^[ \t]*(?i:RUN|COPY|ADD)\b[^\n]*?" + HEREDOC.pattern, re.M | re.S)
 
 
 def docker_images(text):
     stages = {"scratch"}
-    for image, alias in FROM_RE.findall(text):
+    for image, alias in FROM_RE.findall(DOCKER_HEREDOC.sub("", text)):
         if image.lower() not in stages:
             yield image
         if alias:
@@ -72,9 +75,9 @@ def images(path, text):
                     continue
                 if key.value == "dockerfile_inline":
                     yield from docker_images(value.value)
-                if key.value == "run" and "<<" in value.value:
-                    for block in value.value.split("<<"):
-                        yield from docker_images(block)
+                if key.value == "run":
+                    for block in HEREDOC.finditer(value.value):
+                        yield from docker_images(block["body"])
                 if key.value == "patch" and file.stem.lower() == "kustomization":
                     yield from images("patch.yaml", value.value)
 

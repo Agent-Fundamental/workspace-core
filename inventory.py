@@ -204,4 +204,6 @@ def context(root: Path, ids: list[str], project: str) -> str:
                      and item["project"] in ("", project)
                      for item in items))
         _require(sum(len(item["body"]) for item in items) <= 4000)
-        return "\n\n".join(f'{item["title"]}\n{item["body"]}' for item in items)
+        text = "\n\n".join(f'{item["title"]}\n{item["body"]}' for item in items)
+        _require(not delivery.KEY_TEXT.search(text))
+        return text

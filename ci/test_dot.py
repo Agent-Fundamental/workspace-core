@@ -38,6 +38,41 @@ def test_registration_recovers_after_partial_failure():
     """], check=True, timeout=10)
 
 
+@pytest.mark.skipif(not shutil.which("node"), reason="Requires Node.js")
+def test_paired_reload_retries_first_read():
+    subprocess.run(["node", "-e", """
+      const assert = require('node:assert/strict');
+      const paths = [], calls = [];
+      const document = {getElementById: () => ({}), querySelector: () => ({})};
+      const page = {document, window:{}, navigator:{}, clearTimeout, setTimeout: fn => calls.push(fn),
+        fetch: async path => {
+          paths.push(path);
+          return paths.length === 1 ? {ok:true, json:async () => ({})} : {status:503};
+        }};
+      require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
+      setImmediate(() => {
+        calls.at(-1)();
+        setImmediate(() => assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']));
+      });
+    """], check=True, timeout=10)
+
+
+def test_legacy_note_checked_on_every_read(tmp_path):
+    with closing(sqlite3.connect(":memory:")) as db:
+        note = inventory.request(tmp_path, db, dict(action="propose", title="Style", body="Concise",
+                                 kind="profile", project="", source="Author"), set())["item"]
+        inventory.request(tmp_path, db, dict(action="approve", id=note["id"], rev=1), set())
+        access = dot.Access()
+        token, code = access.start(None)
+        link = dict(action="link", project="scratch", proposals=False, notes=[note["id"]], **code)
+        access.request(db, tmp_path, set(), link)
+        path = tmp_path / (note["id"] + ".md")
+        path.write_text(path.read_text().replace("Concise", "x" * 43))
+        with pytest.raises(ValueError):
+            access.request(db, tmp_path, set(), dict(action="read"), token)
+        assert access.active is None
+
+
 def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
     origin = "https://desk.example.org"
     key = secrets.token_urlsafe(32)
