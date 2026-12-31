@@ -423,6 +423,12 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         _, second = access.start(None, db)
         current = request(dict(link, **second), None)
         now = current["until"] - 1
+        with pytest.raises(ValueError):
+            request(dict(link, code="invalid"), None)
+        assert not db.execute("SELECT state FROM dot_pair").fetchone()[0]
+        _, third = access.start(None, db)
+        current = request(dict(link, **third), None)
+        now = current["until"] - 1
         assert request(dict(action="revoke", id=current["id"]), None) == {}
         other, fresh = access.start(None, db)
         request(dict(link, **fresh, persistent=False, auto=None), None)

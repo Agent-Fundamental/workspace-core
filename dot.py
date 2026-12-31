@@ -121,18 +121,18 @@ class Access:
                 if data["action"] not in ("read", "propose", "run", "confirm") or not self.matches(current, guest):
                     raise PermissionError
             result = self._request(db, root, enabled, data, guest, current is not None)
-            if result is None:
-                if guest is not None:
-                    raise PermissionError
-                raise ValueError("Expired")
-            return result
+            if result is not None:
+                return result
+            if guest is not None:
+                raise PermissionError
+            return self._request(db, root, enabled, data, guest, False)
 
     def _request(self, db, root, enabled, data, guest, was_active):
         with dispatch._transaction(db) as timestamp:
             now = time.monotonic()
             session = self.session(db, now)
-            if was_active and not session and (guest is not None or data["action"] in ("approve", "reject")):
-                return None  # Commit expiry before reporting denied access.
+            if was_active and not session:
+                return None  # Commit expiry separately before validating any owner action.
             if session is self.active and session:
                 session = deepcopy(session)
             action = data["action"]
