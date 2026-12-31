@@ -8,23 +8,24 @@ import pytest
 import yaml
 
 
-def _x1(text):
-    return list(cc.x1_no_floating_image_tags("x.yaml", text))
+def _x1(text, path="x.yaml"):
+    return list(cc.x1_no_floating_image_tags(path, text))
 
 
 def test_x1_flags_latest_and_missing_tag():
     for image in ("nginx:latest", "nginx", "nginx:", "registry.local:5000/app"):
         assert _x1(f"image: {image}")
-        assert _x1(f"FROM {image}")
-        assert _x1(f"from --platform=linux/amd64 {image}")
-    assert not list(cc.x1_no_floating_image_tags("task.py", "from pathlib import Path"))
+        assert _x1(f"FROM {image}", "Dockerfile")
+        assert _x1(f"from --platform=linux/amd64 {image}", "Dockerfile")
+    assert not _x1("from pathlib import Path", "task.py")
+    assert not _x1("shell: python\nrun: |\n  from pathlib import Path")
     assert _x1("  - image: 'quay.io/strimzi/kafka:latest'")
 
 
 def test_x1_passes_pinned():
     for image in ("nginx:1.27.1", "registry.local:5000/app:1.2.3", "app@sha256:0123abcd"):
         assert not _x1(f"image: {image}")
-        assert not _x1(f"FROM --platform=$TARGETPLATFORM {image} AS base")
+        assert not _x1(f"FROM --platform=$TARGETPLATFORM {image} AS base", "Dockerfile")
 
 
 def test_every_rule_in_yml_has_evaluator():

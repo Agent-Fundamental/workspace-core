@@ -181,7 +181,7 @@ def once(config):
     projects = ["scratch"] + (list(config["projects"]) if role == "pc" else [])
     def send(**payload):
         if "output" in payload:
-            output = payload["output"].replace("\0", "")
+            output = "[redacted]" if "\0" in payload["output"] else payload["output"]
             for key in ("key", "hub_token"):
                 if config.get(key):
                     output = output.replace(config[key], "[redacted]")

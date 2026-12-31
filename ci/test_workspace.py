@@ -115,7 +115,7 @@ def test_pc_worker(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     executable = tmp_path / "codex"
     executable.write_text("#!/bin/sh\nprintf '%s\\n' " +
-                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY te\\u0000st"}}'\n""".replace("KEY", "x"*43))
+                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY test"}}'\n""".replace("KEY", "x"*43))
     executable.chmod(0o700)
     monkeypatch.setattr(worker.runner, "MODELS", {})
     with closing(sqlite3.connect(":memory:")) as db:
@@ -138,6 +138,21 @@ def test_pc_worker(tmp_path, monkeypatch):
         (tmp_path / ".codex").mkdir()
         (tmp_path / ".codex/worker.config.toml").touch()
         assert "-p" in worker.runner.command(params)[0]
+
+
+def test_invalid_worker_output(monkeypatch):
+    job = dict(JOB, target="hub", agent="claude", lease="example")
+    sent = []
+    def call(host, key, path, payload):
+        sent.append(payload)
+        return {"job": job}
+    def bridge(config, job, beat, result, deadline):
+        result["output"] = "label\0" + "a" * 43
+        return "done"
+    monkeypatch.setattr(worker, "call", call)
+    monkeypatch.setattr(worker, "bridge", bridge)
+    worker.once(dict(role="hub-api", url="https://desk.example.org", key="test"))
+    assert sent[-1]["output"] == "[redacted]"
 
 
 def test_hub_bridge(monkeypatch):
