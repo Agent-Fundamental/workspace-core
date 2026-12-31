@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import closing
 import hashlib
 import secrets
 import sqlite3
@@ -88,6 +89,7 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "2")
     with pytest.raises(ValueError):
         request("approve", id=job["id"])
+    assert not db.execute("SELECT 1 FROM dispatch_jobs WHERE id=?", (job["id"],)).fetchone()
     monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "5")
     request("approve", id=job["id"])
     with pytest.raises(ValueError):
@@ -105,6 +107,27 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     with pytest.raises(PermissionError):
         request("read", token)
     db.close()
+
+
+def test_approval_rechecks_route_before_commit(tmp_path, monkeypatch):
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access()
+        token, pairing = access.start(None)
+        def request(action, guest=None, **data):
+            return access.request(db, tmp_path, {"pc"}, dict(action=action, **data), guest)
+        request("link", project="scratch", notes=[], proposals=True, **pairing)
+        job = request("propose", token, agent="codex", prompt="test", minutes=1)["jobs"][0]
+        original = dispatch.request
+        def changed(db, data, *args, **kwargs):
+            snapshot = original(db, data, *args, **kwargs)
+            if data["action"] == "list":
+                dispatch.worker(db, "pc", dict(action="claim", projects=[], agents=[]))
+            return snapshot
+        monkeypatch.setattr(dispatch, "request", changed)
+        with pytest.raises(ValueError, match="Destination unavailable"):
+            request("approve", id=job["id"])
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
+        assert request("read", token)["jobs"][0]["status"] == "pending"
 
 
 def test_pairing_is_single_use_and_bound_to_browser(tmp_path):

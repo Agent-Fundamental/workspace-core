@@ -294,7 +294,11 @@
     kind.value = category || (source.startsWith('chist') ? 'handoff' : 'note');
     const target = field('select', ['Dự án', 'Project'], '');
     option(target, '', personal);
-    const projectIds = new Set([...projects.map(p => p.id), ...items.map(item => item.project), projectId]);
+    const projectIds = new Set(projects.map(p => p.id));
+    if (!document.documentElement.hasAttribute('data-web')) {
+      for (const item of items) projectIds.add(item.project);
+      projectIds.add(projectId);
+    }
     for (const id of projectIds) if (id) option(target, id, scope(id));
     target.value = projectId;
     const error = element('p');

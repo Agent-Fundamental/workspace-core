@@ -419,3 +419,29 @@ def test_hub_rechecks_before_interrupt(monkeypatch):
         worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: next(stops), result,
                       time.monotonic() + 5)
     assert "https://" not in result["output"]
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_hub_stop_timeout(monkeypatch, recovered):
+    session = dict(id="id", machine_id="vm")
+    job = dict(JOB, target="hub", agent="claude", lease="test")
+    sent, paths = [], []
+    now = 0
+    def call(host, key, path, payload=None):
+        nonlocal now
+        if path == "/worker":
+            sent.append(payload)
+            return {"job": job, "stop": False}
+        paths.append(path)
+        if path.endswith("/send"):
+            now = 121
+        if path.endswith("/id") and now and (not recovered or paths.count(path) == 2):
+            raise TimeoutError
+        return session
+    monkeypatch.setattr(worker, "call", call)
+    monkeypatch.setattr(worker.time, "monotonic", lambda: now)
+    worker.once(dict(role="hub-api", url="https://desk.example.org", key="test",
+                     machine="vm", models={}, hub_token="test"))
+    assert sent[-1]["status"] == ("cancelled" if recovered else "failed")
+    assert ("/api/sessions/id/interrupt" in paths) == recovered
+    assert ("Stop unconfirmed" in sent[-1]["output"]) != recovered

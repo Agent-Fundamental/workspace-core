@@ -125,14 +125,16 @@ class Access:
                     raise ValueError("Already reviewed")
                 if action == "approve":
                     agent = record["agent"]
-                    route = options.get(agent)
-                    if not route or route["target"] != record["target"] or (
-                            route["target"] == "hub" and not route["online"]):
-                        raise ValueError("Destination unavailable")
-                    if record["minutes"] + snapshot["budget"]["used"] > snapshot["budget"]["limit"]:
-                        raise ValueError("Daily budget exceeded")
                     job = {k: v for k, v in record.items() if k != "status"}
-                    snapshot = dispatch.request(db, dict(job, action="create", due=0), enabled, project=project)
+                    with dispatch._transaction(db):
+                        snapshot = dispatch.request(db, dict(job, action="create", due=0), enabled, project=project)
+                        options = routes(snapshot, project)
+                        route = options.get(agent)
+                        if not route or route["target"] != record["target"] or (
+                                route["target"] == "hub" and not route["online"]):
+                            raise ValueError("Destination unavailable")
+                        if record["minutes"] + snapshot["budget"]["used"] > snapshot["budget"]["limit"]:
+                            raise ValueError("Daily budget exceeded")
                     record["status"] = "approved"
                 else:
                     record["status"] = "rejected"

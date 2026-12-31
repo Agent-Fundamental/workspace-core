@@ -5,6 +5,7 @@
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   const cards = new Map();
+  const noteProjects = new Set();
   const labels = [];
   const states = {
     queued: ['Đang chờ', 'Queued'], running: ['Đang chạy', 'Running'],
@@ -191,11 +192,14 @@
     const available = machine?.projects.includes(project.value);
     allow.disabled = !machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
     if (allow.disabled) allow.checked = false;
-    const selection = JSON.stringify([target.value, project.value, projects]);
+    noteProjects.clear();
+    noteProjects.add('scratch');
+    for (const m of machinesForDot) if (m.enabled) for (const id of m.projects) noteProjects.add(id);
+    const selection = JSON.stringify([target.value, project.value, [...noteProjects]]);
     if (targets && form.dataset.selection !== selection) {
       form.dataset.selection = selection;
       window.inventoryUI.reset();
-      window.inventoryUI.picker(project.value, projects.map(id => ({id, name:id})));
+      window.inventoryUI.picker(project.value, [...noteProjects].map(id => ({id, name:id})));
     }
     for (const el of [target, agent, project]) el.disabled = writing || !el.value;
     for (const el of [prompt, due, minutes]) el.disabled = writing;
@@ -274,7 +278,7 @@
       }
       parts.push(t('Chi phí', 'Cost') + ': ' + (job.usd == null ? unknown : cost.format(job.usd)));
       row.usage.textContent = parts.join(' · ');
-      row.keep.hidden = job.status !== 'done' || !job.output.trim();
+      row.keep.hidden = job.status !== 'done' || !job.output.trim() || !noteProjects.has(job.project);
       row.keep.textContent = t('Đề xuất ghi chú', 'Propose note');
       row.keep.onclick = () => window.inventoryUI.suggest(job.output, 'Job ' + job.id, job.project);
       row.stop.hidden = !['queued', 'running'].includes(job.status);

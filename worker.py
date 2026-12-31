@@ -90,8 +90,15 @@ def bridge(config, job, beat, result, deadline):
         return "cancelled"
     finally:
         if interrupt:
-            verified_state()
-            hub(path + "/interrupt", {})
+            try:
+                try:
+                    verified_state()
+                except (OSError, HTTPException):
+                    verified_state()
+                hub(path + "/interrupt", {})
+            except Exception:
+                result["output"] += "\nStop unconfirmed. Check the session in CC Hub."
+                raise
 
 
 def receive(raw, result):
@@ -229,7 +236,7 @@ def once(config):
         status = (bridge if role == "hub-api" else execute)(config, job, beat, result, deadline)
     except Exception:
         status = "failed"
-    if time.monotonic() >= deadline:
+    if time.monotonic() >= deadline and not (role == "hub-api" and status == "failed"):
         status = "cancelled"
     if not result["output"] and status == "failed":
         result["output"] = "Check worker login, model and project configuration."
