@@ -194,6 +194,7 @@ async function request(payload, signal, start) {
     form.hidden = !data.remaining || !routes.length;
     if (data.proposals && !data.remaining && !data.persistent) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
     await register(data.proposals);
+    if (key) signal?.throwIfAborted();
     unconfirmed.delete(key);
     return data;
   } finally {

@@ -191,6 +191,18 @@ def test_paired_reload_retries_first_read():
             slot:4, jobs:[{id:3, status:'queued'}], submitted:3})};
         };
         assert.equal((await run(input)).id, 3);
+        const cancel = new AbortController();
+        const cancelled = {...input, prompt:'cancelled'};
+        page.fetch = async (url, options) => {
+          const {action, slot} = JSON.parse(options.body);
+          if (action === 'run') assert.equal(slot, 4);
+          cancel.abort();
+          return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
+            slot:5, jobs:[{id:4, status:'queued'}], submitted:4})};
+        };
+        await assert.rejects(run(cancelled, {signal:cancel.signal}), {name:'AbortError'});
+        await page.update();
+        assert.equal((await run(cancelled)).id, 4);
         settled = true;
       });
       setImmediate(() => {
@@ -262,7 +274,9 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
                 assert (await reopened.post("/dot/start", json={})).json() == {}
                 assert (await reopened.post("/dot/api", json={"action":"read"})).json()["until"] == state["until"]
                 assert (await reopened.post("/api/dot", json={"action":"revoke", "id":state["id"]})).status_code == 401
-                assert (await owner.post("/api/dot", json=dict(action="revoke", id=state["id"]))).is_success
+                async with httpx.AsyncClient(**opts) as signed_in:
+                    assert (await signed_in.post("/api/login", json={"key":key})).is_success
+                    assert (await signed_in.post("/api/dot", json=dict(action="revoke", id=state["id"]))).is_success
                 assert (await reopened.post("/dot/api", json={"action":"read"})).status_code == 403
     asyncio.run(run())
 
@@ -490,6 +504,12 @@ def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
     with pytest.raises(ValueError):
         request(dict(action="revoke", id=first["id"]))
     assert request({"action":"read"})["id"] == second["id"]
+    new = dot.Access(db)
+    _, code = new.start(None, db)
+    trusted = new.request(db, tmp_path, {"pc"}, dict(link, persistent=True, **code))
+    new.request(db, tmp_path, {"pc"}, dict(action="revoke", id=trusted["id"]))
+    with pytest.raises(PermissionError):
+        request({"action":"read"}, token)
     db.close()
 
 

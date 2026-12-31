@@ -48,21 +48,22 @@ class Access:
     def __init__(self, db, binding=""):
         self.lock = threading.Lock()
         self.key = secrets.token_bytes(32)
-        self.binding = digest(binding)
+        self.instance = secrets.token_hex(16)
         self.used = {}
         self.active = None
         with dispatch._transaction(db):
-            db.execute("CREATE TABLE IF NOT EXISTS dot_pair (slot INTEGER PRIMARY KEY, binding TEXT, state TEXT)")
-            db.execute("""INSERT INTO dot_pair VALUES (1, ?, NULL) ON CONFLICT(slot) DO UPDATE
-                          SET binding=excluded.binding, state=NULL WHERE binding<>excluded.binding""", (self.binding,))
+            db.execute("CREATE TABLE IF NOT EXISTS dot_pair (slot INTEGER PRIMARY KEY, binding TEXT, instance TEXT, state TEXT)")
+            db.execute("""INSERT INTO dot_pair VALUES (1, ?, ?, NULL) ON CONFLICT(slot) DO UPDATE
+                          SET instance=excluded.instance, binding=excluded.binding,
+                              state=CASE WHEN binding=excluded.binding THEN state END""", (digest(binding), self.instance))
 
     def session(self, db, now):
         self.used = {code: expiry for code, expiry in self.used.items() if expiry > now}
         if self.active and self.active["expires"] <= now:
             self.active = None
         if db is not None:
-            binding, saved = db.execute("SELECT binding, state FROM dot_pair WHERE slot=1").fetchone()
-            if binding != self.binding:
+            instance, saved = db.execute("SELECT instance, state FROM dot_pair WHERE slot=1").fetchone()
+            if instance != self.instance:
                 raise PermissionError
             if saved:
                 state = json.loads(saved)
