@@ -33,6 +33,7 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
             assert (await guest.post("/dot/start", json={}, headers={"origin":"https://other.org"})).status_code == 403
             code = (await guest.post("/dot/start", json={})).json()["code"]
             assert (await owner.post("/api/login", json={"key": key})).is_success
+            assert (await owner.post("/api/inventory", json={"action":"list"})).json()["projects"] == ["scratch"]
             assert (await owner.post("/dot/start", json={})).status_code == 403
             link = dict(action="link", project="scratch", notes=[], code=code, proposals=False)
             session = (await owner.post("/api/dot", json=link)).json()["id"]

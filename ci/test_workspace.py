@@ -445,3 +445,4 @@ def test_hub_stop_timeout(monkeypatch, recovered):
     assert sent[-1]["status"] == ("cancelled" if recovered else "failed")
     assert ("/api/sessions/id/interrupt" in paths) == recovered
     assert ("Stop unconfirmed" in sent[-1]["output"]) != recovered
+    assert ("https://cc.khoindq.com/#/s/id" in sent[-1]["output"]) == recovered

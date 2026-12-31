@@ -56,11 +56,16 @@ def bridge(config, job, beat, result, deadline):
         raise ValueError("Unrecognized CC Hub session")
     path = "/" + sid
     interrupt = True
-    def verified_state():
+    def verified_state(retry=False):
         nonlocal interrupt
         previous = result.get("output", "")
         result["output"] = "Unverified CC Hub session " + sid
-        state = hub(path)
+        try:
+            state = hub(path)
+        except (OSError, HTTPException):
+            if not retry:
+                raise
+            state = hub(path)
         if str(state.get("machine_id", "")) != machine or state.get("id") != sid:
             interrupt = False
             raise ValueError("CC Hub session changed")
@@ -91,10 +96,7 @@ def bridge(config, job, beat, result, deadline):
     finally:
         if interrupt:
             try:
-                try:
-                    verified_state()
-                except (OSError, HTTPException):
-                    verified_state()
+                verified_state(retry=True)
                 hub(path + "/interrupt", {})
             except Exception:
                 result["output"] += "\nStop unconfirmed. Check the session in CC Hub."

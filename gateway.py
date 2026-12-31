@@ -59,8 +59,11 @@ def run(path, data, enabled):
             return dict(desk.library(db), blog=bool(desk.delivery.REPO and os.environ.get("GH_TOKEN")))
         if path == "/api/inventory":
             targets = dispatch.request(db, {"action": "list"}, enabled)["targets"]
-            projects = {p for target in enabled for p in targets[target]["projects"]}
-            return desk.inventory.request(desk.LOCAL / "inventory", db, data, projects | {"scratch"})
+            projects = {p for target in enabled for p in targets[target]["projects"]} | {"scratch"}
+            result = desk.inventory.request(desk.LOCAL / "inventory", db, data, projects)
+            if data["action"] == "list":
+                result["projects"] = sorted(projects)
+            return result
         if path == "/api/appearance":
             return desk.appearance(db, data)
         if path == "/api/draft":
