@@ -50,7 +50,7 @@ def test_large_wallpaper_in_chrome(tmp_path):
         applyAppearance({lang:'en', wallpaper:data});
         const hasImage = selector => getComputedStyle(document.querySelector(selector)).backgroundImage.includes(data);
         const ok = document.querySelector('#remote-view .rq-budget')?.textContent.includes('0 / 120')
-          && document.querySelector('#remote-view select')?.value === 'pc'
+          && document.querySelector('#remote-view > form select')?.value === 'pc'
           && hasImage('#wallpaper') && hasImage('.swatch');
         showImage('wallpaper', '');
         if (ok && !hasImage('#wallpaper') && !hasImage('.swatch')) document.title = 'wallpaper passed';

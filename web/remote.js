@@ -4,6 +4,7 @@
   let root, form, target, agent, project, prompt, minutes, due, submit, list, empty, budget, feedback, connection;
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
+  let duration, cap;
   const cards = new Map();
   const noteProjects = new Set();
   const labels = [];
@@ -45,20 +46,28 @@
     node('code', pairing).textContent = location.origin + '/dot';
     code = field(pairing, 'input', 'Mã từ Dot', 'Code from Dot');
     Object.assign(code, {required: true, maxLength: 48, pattern: '[a-fA-F0-9]{48}', autocomplete: 'off'});
-    label(node('small', pairing), 'Chọn dự án và ghi chú bên dưới. Dot đọc được ghi chú, trạng thái và mức dùng trong 30 phút.',
-      'Select a project and notes below. Dot can read those notes, activity and usage for 30 minutes.');
-    const check = node('label', pairing, 'rq-permission');
-    allow = node('input', check);
-    allow.type = 'checkbox';
-    label(node('span', check), 'Cho phép đề xuất việc, duyệt từng lần', 'Allow proposals with individual approval');
+    label(node('small', pairing), 'Chọn dự án bên dưới. Dot thấy hoạt động, mức dùng và kết quả việc của nó.',
+      'Select a project below. Dot sees activity, usage and results of its own jobs.');
+    const fields = node('div', pairing, 'rq-fields');
+    duration = field(fields, 'select', 'Thời hạn', 'Duration');
+    allow = field(fields, 'select', 'Quyền', 'Permission');
+    cap = field(fields, 'input', 'Phút mỗi việc', 'Minutes per job');
+    Object.assign(cap, {type:'number', min:'1', max:'10', defaultValue:'5', required:true});
+    duration.onchange = allow.onchange = renderControls;
+    label(node('small', pairing), 'Kết nối 30 ngày không chia sẻ ghi chú. Tối đa 8 yêu cầu mỗi ngày UTC.',
+      '30-day access excludes notes and allows up to 8 requests per UTC day.');
     label(node('button', pairing, 'rq-submit'), 'Ghép đôi', 'Pair');
     pairing.onsubmit = event => {
       event.preventDefault();
-      const notes = window.inventoryUI.ids();
-      const names = window.inventoryUI.selectedTitles().join(', ') || t('Không có ghi chú', 'No notes');
-      const scope = allow.checked ? t('Cho đề xuất việc', 'Allow proposals') : t('Chỉ đọc', 'Read only');
-      if (!project.value || !confirm([project.value, names, scope, '30 min'].join('\n'))) return;
-      dotRequest({action:'link', code:code.value.toLowerCase(), project:project.value, notes, proposals:allow.checked});
+      const persistent = duration.value === 'long';
+      const notes = persistent ? [] : window.inventoryUI.ids();
+      const names = notes.length ? window.inventoryUI.selectedTitles().join(', ') : t('Không có ghi chú', 'No notes');
+      const auto = cap.disabled ? null : {agent:allow.value, minutes:Number(cap.value)};
+      const scope = [project.value, names, duration.selectedOptions[0].textContent, allow.selectedOptions[0].textContent];
+      if (auto) scope.push(auto.minutes + ' min · 8 / ' + t('ngày UTC', 'UTC day'));
+      if (!project.value || !confirm(scope.join('\n'))) return;
+      dotRequest({action:'link', code:code.value.toLowerCase(), project:project.value, notes,
+        proposals:allow.value !== 'read', persistent, auto});
     };
     access = node('div', dotPanel);
     access.hidden = true;
@@ -78,14 +87,17 @@
       if (payload.action === 'approve') schedule(0);
       if (payload.action === 'link') {
         pairing.reset();
+        renderControls();
         window.inventoryUI.reset();
       }
       pairing.hidden = !!state.id;
       access.hidden = !state.id;
       access.dataset.id = state.id || '';
-      dotStatus.textContent = state.id ? state.project + ' · ' + (state.proposals
-        ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only')) +
-        ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleTimeString() : '';
+      const policy = state.auto ? t('Tự duyệt', 'Auto-approve') + ' · PC / ' + agents[state.auto.agent] +
+        ' · ' + state.auto.minutes + ' min' : state.proposals ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only');
+      dotStatus.textContent = state.id ? state.project + ' · ' + policy +
+        (state.persistent && state.proposals ? ' · ' + state.remaining + t('/8 lượt còn lại hôm nay (UTC)', '/8 left today (UTC)') : '') +
+        ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleString() : '';
       const job = state.jobs?.find(j => j.status === 'pending');
       const route = state.routes?.[job?.agent];
       const key = [job?.id, document.documentElement.lang, route?.online].join(':');
@@ -190,8 +202,14 @@
     const projects = targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : [];
     options(project, projects.map(id => [id, id]), 'scratch');
     const available = machine?.projects.includes(project.value);
-    allow.disabled = !machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
-    if (allow.disabled) allow.checked = false;
+    const canPropose = machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
+    options(duration, [['short', t('30 phút', '30 minutes')], ['long', t('30 ngày', '30 days')]]);
+    const permissions = [['read', t('Chỉ đọc', 'Read only')], ['review', t('Duyệt từng việc', 'Review each job'), !canPropose]];
+    if (duration.value === 'long' && targets?.pc.enabled && targets.pc.projects.includes(project.value)) {
+      for (const id of targets.pc.agents) permissions.push([id, t('Tự duyệt', 'Auto-approve') + ' · PC / ' + agents[id]]);
+    }
+    options(allow, permissions);
+    cap.parentElement.hidden = cap.disabled = !agents[allow.value];
     noteProjects.clear();
     noteProjects.add('scratch');
     for (const m of machinesForDot) if (m.enabled) for (const id of m.projects) noteProjects.add(id);

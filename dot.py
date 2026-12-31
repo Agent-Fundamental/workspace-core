@@ -1,5 +1,7 @@
-"""Short-lived, owner-paired access to one personal project."""
+"""Owner-paired access to one personal project."""
+import hashlib
 import hmac
+import json
 import re
 import secrets
 import threading
@@ -9,6 +11,26 @@ import dispatch
 import inventory
 
 MAX_PROPOSALS = 8
+PAIR_LIFETIME = 30 * dispatch.DAY
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def enqueue(db, record, enabled, automatic=False):
+    job = {k: record[k] for k in ("id", "agent", "target", "prompt", "project", "minutes")}
+    snapshot = dispatch.request(db, dict(job, action="create", due=0), enabled, project=job["project"])
+    route = routes(snapshot, job["project"]).get(job["agent"])
+    if not route or route["target"] != job["target"] or (route["target"] == "hub" and not route["online"]):
+        raise ValueError("Destination unavailable")
+    minutes = job["minutes"]
+    if automatic:
+        minutes = db.execute("SELECT SUM(minutes) FROM dispatch_jobs WHERE status='queued' AND due<?",
+                             ((record["created"] // dispatch.DAY + 1) * dispatch.DAY,)).fetchone()[0]
+    if minutes + snapshot["budget"]["used"] > snapshot["budget"]["limit"]:
+        raise ValueError("Daily budget exceeded")
+    record["status"] = "approved"
 
 
 def routes(snapshot, project):
@@ -22,16 +44,32 @@ def routes(snapshot, project):
 
 
 class Access:
-    def __init__(self):
+    def __init__(self, binding=""):
         self.lock = threading.Lock()
         self.key = secrets.token_bytes(32)
+        self.binding = digest(binding)
         self.used = {}
         self.active = None
 
-    def expire(self, now):
+    def session(self, db, now):
         self.used = {code: expiry for code, expiry in self.used.items() if expiry > now}
         if self.active and self.active["expires"] <= now:
             self.active = None
+        if db is not None:
+            db.execute("CREATE TABLE IF NOT EXISTS dot_pair (slot INTEGER PRIMARY KEY, binding TEXT, state TEXT)")
+            row = db.execute("SELECT binding, state FROM dot_pair WHERE slot=1").fetchone()
+            if row and row[0] == self.binding:
+                state = json.loads(row[1])
+                if time.time() < state["until"]:
+                    return state
+            if row:
+                db.execute("DELETE FROM dot_pair")
+        return self.active
+
+    @staticmethod
+    def matches(session, token):
+        return bool(session and token and re.fullmatch("[0-9a-f]{72}", token)
+                    and secrets.compare_digest(session["digest"], digest(token)))
 
     def signed(self, value):
         return value + hmac.digest(self.key, value.encode("ascii"), "sha256").hex()[:24]
@@ -45,11 +83,10 @@ class Access:
         return (token and re.fullmatch("[0-9a-f]{72}", token) and self.valid(token[:48], now)
                 and secrets.compare_digest(self.signed(token[:48]), token))
 
-    def start(self, token):
+    def start(self, token, db=None):
         with self.lock:
             now = time.monotonic()
-            self.expire(now)
-            if self.active and token == self.active["token"]:
+            if self.matches(self.session(db, now), token):
                 return token, {}
             if not self.pending(token, now):
                 code = self.signed(f"{int(now) + 300:08x}" + secrets.token_hex(8))
@@ -57,44 +94,63 @@ class Access:
             return token, {"code": token[:48]}
 
     def request(self, db, root, enabled, data, guest=None):
-        with self.lock:
+        with self.lock, dispatch._transaction(db) as timestamp:
             now = time.monotonic()
-            self.expire(now)
+            session = self.session(db, now)
             action = data["action"]
             if guest is not None:
                 if action == "read" and self.pending(guest, now):
                     return {"code": guest[:48]}
-                if not self.active or guest != self.active["token"] or action not in ("read", "propose"):
+                if not self.matches(session, guest) or action not in ("read", "propose", "run"):
                     raise PermissionError
             elif action == "revoke":
                 dispatch._fields(data, {"action", "id"})
-                if self.active and data["id"] != self.active["id"]:
+                if session and data["id"] != session["id"]:
                     raise ValueError("Pairing changed")
+                db.execute("DELETE FROM dot_pair")
                 self.active = None
                 return {}
             elif action not in ("link", "read", "approve", "reject"):
                 raise ValueError("Unsupported action")
-            if not self.active and action == "read":
+            if not session and action == "read":
                 return {}
 
-            if not self.active and action != "link":
+            if not session and action != "link":
                 raise ValueError("Expired")
-            project = self.active["project"] if self.active else data["project"]
+            project = session["project"] if session else data["project"]
             snapshot = dispatch.request(db, {"action": "list"}, enabled, project=project)
             if action == "link":
-                dispatch._fields(data, {"action", "code", "project", "notes", "proposals"})
+                dispatch._fields(data, {"action", "code", "project", "notes", "proposals", "persistent", "auto"})
                 code, project, notes = data["code"], data["project"], data["notes"]
+                persistent, auto = data.get("persistent", False), data.get("auto")
                 known = project == "scratch" or any(project in t["projects"] for t in snapshot["targets"].values())
-                if (self.active or not self.valid(code, now) or not known or type(data["proposals"]) is not bool
+                if (session or not self.valid(code, now) or not known or type(data["proposals"]) is not bool
+                        or type(persistent) is not bool or (persistent and notes)
                         or (data["proposals"] and not routes(snapshot, project))):
                     raise ValueError("Invalid pairing")
+                if auto is not None:
+                    dispatch._fields(auto, {"agent", "minutes"})
+                    if (not persistent or not data["proposals"] or type(auto["minutes"]) is not int
+                            or not 1 <= auto["minutes"] <= 10
+                            or routes(snapshot, project).get(auto["agent"], {}).get("target") != "pc"):
+                        raise ValueError("Invalid automatic approval")
                 context = inventory.context(root, notes, project)
                 self.used[code] = int(code[:8], 16)
-                self.active = dict(token=self.signed(code), id=secrets.token_hex(16), project=project, notes=notes,
-                                   expires=now + 1800, proposals=data["proposals"], requests={})
-            session = self.active
+                session = dict(digest=digest(self.signed(code)), id=secrets.token_hex(16), project=project, notes=notes,
+                               persistent=persistent, until=timestamp + (PAIR_LIFETIME if persistent else 1800),
+                               expires=now + 1800, proposals=data["proposals"], auto=auto, requests={},
+                               next=secrets.token_hex(16), day=timestamp // dispatch.DAY, used=0)
             options = routes(snapshot, project)
+            auto = session["auto"]
+            if auto:
+                options = {k: v for k, v in options.items() if k == auto["agent"] and v["target"] == "pc"}
             requests = session["requests"]
+            if session["persistent"] and session["day"] != timestamp // dispatch.DAY:
+                session.update(day=timestamp // dispatch.DAY, used=0)
+            if session["persistent"]:
+                for record in requests.values():
+                    if record["status"] == "pending" and timestamp >= record["created"] + 1800:
+                        record["status"] = "expired"
             if action != "link":
                 try:
                     context = inventory.context(root, session["notes"], project)
@@ -103,45 +159,57 @@ class Access:
                 except ValueError:
                     self.active = None
                     raise
-            if action == "propose":
-                dispatch._fields(data, {"action", "agent", "prompt", "minutes"})
+            result_id = None
+            if action in ("propose", "run"):
+                if (action == "run") != bool(auto):
+                    raise ValueError("Wrong approval mode")
+                fields = {"action", "agent", "prompt", "minutes"}
+                dispatch._fields(data, fields | {"slot"} if auto else fields)
                 agent, minutes = data["agent"], data["minutes"]
                 prompt = dispatch._text(data["prompt"], 4000).strip()
                 if not session["proposals"] or agent not in options or not prompt or not (
-                        type(minutes) is int and 1 <= minutes <= 60):
+                        type(minutes) is int and 1 <= minutes <= (auto["minutes"] if auto else 60)):
                     raise ValueError("Invalid proposal")
                 target = options[agent]["target"]
                 existing = next((r for r in requests.values() if r["status"] == "pending" and
                                  (r["agent"], r["minutes"], r["prompt"]) == (agent, minutes, prompt)), None)
+                if auto and data["slot"] != session["next"]:
+                    existing = requests.get(data["slot"])
+                    if not existing or (existing["agent"], existing["minutes"], existing["prompt"]) != (agent, minutes, prompt):
+                        raise ValueError("Stale request")
                 if not existing:
-                    if len(requests) >= MAX_PROPOSALS:
-                        raise ValueError("Revoke access and pair again to request more jobs")
+                    if session["used"] >= MAX_PROPOSALS:
+                        raise ValueError("Daily limit reached" if session["persistent"] else
+                                         "Revoke access and pair again to request more jobs")
                     if any(r["status"] == "pending" for r in requests.values()):
                         raise ValueError("Review the pending proposal first")
-                    key = secrets.token_hex(16)
+                    key = session["next"]
                     requests[key] = dict(id=key, agent=agent, target=target, minutes=minutes,
-                                         prompt=prompt, project=project, status="pending")
+                                         prompt=prompt, project=project, status="pending", created=timestamp)
+                    if auto:
+                        enqueue(db, requests[key], enabled, automatic=True)
+                    if len(requests) > MAX_PROPOSALS:
+                        del requests[next(iter(requests))]
+                    session["next"] = secrets.token_hex(16)
+                    session["used"] += 1
+                    result_id = key
+                else:
+                    result_id = existing["id"]
             elif action in ("approve", "reject"):
                 dispatch._fields(data, {"action", "id"})
                 record = requests[data["id"]]
                 if record["status"] != "pending":
                     raise ValueError("Already reviewed")
                 if action == "approve":
-                    agent = record["agent"]
-                    job = {k: v for k, v in record.items() if k != "status"}
-                    with dispatch._transaction(db):
-                        snapshot = dispatch.request(db, dict(job, action="create", due=0), enabled, project=project)
-                        options = routes(snapshot, project)
-                        route = options.get(agent)
-                        if not route or route["target"] != record["target"] or (
-                                route["target"] == "hub" and not route["online"]):
-                            raise ValueError("Destination unavailable")
-                        if record["minutes"] + snapshot["budget"]["used"] > snapshot["budget"]["limit"]:
-                            raise ValueError("Daily budget exceeded")
-                    record["status"] = "approved"
+                    enqueue(db, record, enabled)
                 else:
                     record["status"] = "rejected"
 
+            if action != "read":
+                if session["persistent"]:
+                    db.execute("INSERT OR REPLACE INTO dot_pair VALUES (1,?,?)", (self.binding, json.dumps(session)))
+                else:
+                    self.active = session
             visible = []
             for record in requests.values():
                 if record["status"] == "approved":
@@ -149,10 +217,16 @@ class Access:
                 else:
                     visible.append(record)
             activity = [{k: j[k] for k in ("target", "agent", "status", "minutes", "tokens", "usd", "updated")}
-                        for j in snapshot["jobs"] if j["project"] == project and j["id"] not in requests]
+                        for j in snapshot["jobs"] if j["project"] == project and j["id"] not in requests
+                        and (not auto or (j["agent"] == auto["agent"] and j["target"] == "pc"))]
             state = dict(project=project, context=context, routes=options, budget=snapshot["budget"], activity=activity,
-                         remaining=MAX_PROPOSALS - len(requests) if session["proposals"] else 0,
-                         proposals=session["proposals"], jobs=visible, until=int(time.time() + session["expires"] - now))
+                         remaining=MAX_PROPOSALS - session["used"] if session["proposals"] else 0,
+                         proposals=session["proposals"], jobs=visible, until=session["until"],
+                         persistent=session["persistent"], auto=auto)
+            if result_id:
+                state["submitted"] = result_id
+            if auto:
+                state["slot"] = session["next"]
             if guest is None:
                 state["id"] = session["id"]
             return state

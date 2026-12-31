@@ -222,7 +222,100 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
             assert (await owner.post("/api/dot", json=dict(action="revoke", id=session))).is_success
             assert (await guest.post("/dot/api", json={"action":"read"})).status_code == 403
             assert (await owner.post("/api/dot", json=link)).status_code == 400
+            start = await guest.post("/dot/start", json={})
+            cookie = start.headers["set-cookie"].lower()
+            assert all(k in cookie for k in ("httponly", "secure", "samesite=strict", f"max-age={30 * 86400 + 300}"))
+            policy = dict(agent="codex", minutes=5)
+            trusted = dict(link, **start.json(), proposals=True, persistent=True, auto=policy)
+            state = (await owner.post("/api/dot", json=trusted)).json()
+            assert state["auto"] == policy and state["persistent"]
+            opts["transport"] = httpx.ASGITransport(app=gateway.create())
+            async with httpx.AsyncClient(**opts, cookies=guest.cookies) as reopened:
+                assert (await reopened.post("/dot/start", json={})).json() == {}
+                assert (await reopened.post("/dot/api", json={"action":"read"})).json()["until"] == state["until"]
+                assert (await reopened.post("/api/dot", json={"action":"revoke", "id":state["id"]})).status_code == 401
+                assert (await owner.post("/api/dot", json=dict(action="revoke", id=state["id"]))).is_success
+                assert (await reopened.post("/dot/api", json={"action":"read"})).status_code == 403
     asyncio.run(run())
+
+
+def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
+    now = 20000 * dispatch.DAY
+    monkeypatch.setattr(dot.time, "time", lambda: now)
+    monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access()
+        token, code = access.start(None, db)
+
+        def request(data, guest=token):
+            return access.request(db, tmp_path, {"pc", "hub"}, data, guest)
+
+        link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True,
+                    auto=dict(agent="codex", minutes=5), **code)
+        for invalid in (dict(persistent=False), dict(notes=["private"]), dict(proposals=False),
+                        dict(auto=dict(agent="claude", minutes=5)), dict(auto=dict(agent="codex", minutes=True))):
+            with pytest.raises(ValueError):
+                request(dict(link, **invalid), None)
+        state = request(link, None)
+        assert state["until"] == now + 30 * dispatch.DAY
+        row = db.execute("SELECT state FROM dot_pair").fetchone()[0]
+        assert token not in row and code["code"] not in row
+        access = dot.Access()
+        state = request(dict(action="read"))
+        assert list(state["routes"]) == ["codex"] and not state["context"]
+        job = dict(action="run", agent="codex", minutes=5, prompt="Test", slot=state["slot"])
+        with pytest.raises(PermissionError):
+            request(job, code["code"])
+        for invalid in (dict(minutes=6), dict(minutes=True), dict(agent="gemini"), dict(project="other"),
+                        dict(notes=[]), dict(target="hub"), dict(slot="0" * 32), dict(action="propose")):
+            with pytest.raises(ValueError):
+                request(dict(job, **invalid))
+        monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "4")
+        with pytest.raises(ValueError, match="budget"):
+            request(job)
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
+        monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
+        state = request(job)
+        assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
+        access = dot.Access()
+        assert request(job) == state
+        with pytest.raises(ValueError):
+            request(dict(job, prompt="Changed"))
+        for i in range(7):
+            state = request(dict(job, prompt=str(i), slot=state["slot"]))
+        assert not state["remaining"] and db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 8
+        with pytest.raises(ValueError, match="Daily limit"):
+            request(dict(job, slot=state["slot"]))
+        now += dispatch.DAY
+        assert request(dict(job, slot=state["slot"]))["remaining"] == 7
+        with pytest.raises(ValueError):
+            request(job)
+        now = state["until"]
+        with pytest.raises(PermissionError):
+            request(dict(action="read"))
+        assert not request(dict(action="read"), None)
+
+
+def test_persistent_manual_review_and_rotation(tmp_path, monkeypatch):
+    now = int(dot.time.time())
+    monkeypatch.setattr(dot.time, "time", lambda: now)
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access("first")
+        token, code = access.start(None, db)
+        link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True, **code)
+        access.request(db, tmp_path, {"pc"}, link)
+        with pytest.raises(ValueError):
+            access.request(db, tmp_path, {"pc"}, dict(action="run", agent="codex", prompt="Test", minutes=1), token)
+        proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
+        state = access.request(db, tmp_path, {"pc"}, proposal, token)
+        assert state["jobs"][0]["status"] == "pending"
+        now += 1800
+        access = dot.Access("first")
+        with pytest.raises(ValueError):
+            access.request(db, tmp_path, {"pc"}, dict(action="approve", id=state["submitted"]))
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
+        assert not dot.Access("second").request(db, tmp_path, {"pc"}, dict(action="read"))
+        assert not access.request(db, tmp_path, {"pc"}, dict(action="read"))
 
 
 @pytest.mark.parametrize("agent,target", [("codex", "pc"), ("gemini", "pc"), ("claude", "hub")])
