@@ -98,8 +98,15 @@ def test_paired_reload_retries_first_read():
     subprocess.run(["node", "-e", """
       const assert = require('node:assert/strict');
       const paths = [], tools = [];
-      const el = {elements:{agent:{replaceChildren() {}}}, removeAttribute() {}};
-      const document = {getElementById: () => el, querySelector: () => ({})};
+      const elements = {};
+      const el = id => elements[id] ??= {
+        removeAttribute(key) { delete this[key]; },
+        hasAttribute(key) { return key in this; },
+        setAttribute(key, value) { this[key] = value; }
+      };
+      const form = el('proposal');
+      form.elements = {agent:{value:'codex', replaceChildren() {}}, prompt:{value:'cancel'}, minutes:{value:'1'}};
+      const document = {getElementById: el, querySelector: el};
       let ready, propose;
       const toolManager = {
         registerTool({name, execute}) {
@@ -123,6 +130,16 @@ def test_paired_reload_retries_first_read():
         const queued = propose({agent:'codex', prompt:'cancel', minutes:1}, {signal:controller.signal});
         controller.abort();
         await assert.rejects(queued, {name:'AbortError'});
+        delete page.toolManager;
+        const host = new EventTarget();
+        page.addEventListener = host.addEventListener.bind(host);
+        await page.register(true);
+        const target = new EventTarget();
+        target.getAttribute = key => form[key];
+        let result;
+        form.onsubmit({agentInvoked:true, currentTarget:target, preventDefault() {}, respondWith(p) { result = p; }});
+        host.dispatchEvent(Object.assign(new Event('toolcancel'), {toolName:'propose_job'}));
+        await assert.rejects(result, {name:'AbortError'});
         settled = true;
       });
       setImmediate(() => {

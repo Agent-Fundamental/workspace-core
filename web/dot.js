@@ -47,9 +47,9 @@ async function propose({agent, prompt, minutes}, signal) {
 
 async function register(proposals, retry = true) {
   const manager = currentToolManager();
-  if (manager !== registration?.manager || proposals !== registration?.proposals) {
+  if (!registration || manager !== registration.manager || proposals !== registration.proposals) {
     unregisterTools();
-    registration = manager && {manager, proposals, controller: new AbortController(), names: new Set()};
+    registration = {manager, proposals, controller: new AbortController(), names: new Set()};
   }
   if (!proposals) form.removeAttribute('toolname');
   toolForms.read_context.hidden = !!manager;
@@ -171,23 +171,35 @@ function showError(e) {
   error.textContent = e.message;
 }
 
-function submit(event, result) {
+function submit(event, run) {
   event.preventDefault();
-  if (event.agentInvoked && event.respondWith) event.respondWith(result);
-  result.catch(showError);
+  if (!event.agentInvoked) return run().catch(showError);
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, registration.controller.signal]);
+  const name = event.currentTarget.getAttribute('toolname');
+  const cancel = () => controller.abort();
+  const host = [document.modelContext, window.toolManager].find(m => m && 'ontoolcancel' in m) || window;
+  host.addEventListener('toolcancel', e => {
+    if (e.toolName === name) cancel();
+  }, {signal});
+  event.currentTarget.addEventListener('reset', cancel, {signal});
+  const result = run(signal).finally(cancel);
+  result.catch(e => { if (e.name !== 'AbortError') showError(e); });
+  event.respondWith?.(result);
 }
 
 form.onsubmit = event => {
   error.textContent = '';
   const {agent, prompt, minutes} = form.elements;
-  submit(event, propose({agent: agent.value, prompt: prompt.value, minutes: Number(minutes.value)}).then(job => {
+  submit(event, async signal => {
+    const job = await propose({agent: agent.value, prompt: prompt.value, minutes: Number(minutes.value)}, signal);
     prompt.value = '';
     return job;
-  }));
+  });
 };
-toolForms.read_context.onsubmit = event => submit(event, readContext());
+toolForms.read_context.onsubmit = event => submit(event, signal => readContext({}, signal));
 toolForms.list_jobs.onsubmit = event => {
-  if (active) return submit(event, listJobs());
+  if (active) return submit(event, signal => listJobs({}, signal));
   event.preventDefault();
   if (byId('code').textContent) refresh();
   else if (!event.agentInvoked) location.reload();
