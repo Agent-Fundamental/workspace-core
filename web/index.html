@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Bàn làm việc</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/blog.css" />
+    <script src="/app.js" defer></script>
+    <link rel="stylesheet" href="/remote.css" />
+    <script src="/remote.js" defer></script>
+    <link rel="stylesheet" href="/inventory.css" />
+    <script src="/inventory.js" defer></script>
+    <link rel="stylesheet" href="/hub.css" />
+    <script src="/hub.js" defer></script>
+    <script src="/fleet.js" defer></script>
+    <script src="/blog.js" defer></script>
+  </head>
+
+  <body>
+    <div id="wallpaper" aria-hidden="true"></div>
+    <a class="skip" href="#main" data-en="Skip to content">Đến nội dung</a>
+    <div class="frame">
+      <header class="masthead" inert>
+        <button id="profile" class="portrait" aria-haspopup="dialog" aria-controls="appearance">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21a8 7 0 0 1 16 0" />
+          </svg>
+        </button>
+        <nav class="tabs">
+          <button data-view="desk" data-en="Work" aria-pressed="true">Công việc</button>
+          <button data-view="drafts" data-en="Writing">Bài viết</button>
+          <button data-view="profile" data-en="Library">Thư viện</button>
+        </nav>
+        <div class="switch" id="lang">
+          <button lang="vi" aria-label="Tiếng Việt" aria-pressed="true">VI</button
+          ><button lang="en" aria-label="English" aria-pressed="false">EN</button>
+        </div>
+      </header>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <main id="main" tabindex="-1">
+        <section id="remote-view" hidden></section>
+        <div id="account" hidden>
+          <a href="https://cc.khoindq.com/#/machines" rel="noopener noreferrer" target="_blank">CC Hub ↗</a>
+          <button id="logout" data-en="Sign out">Đăng xuất</button>
+        </div>
+        <section id="desk-view" hidden>
+          <div class="title">
+            <h1 id="work-title" data-en="Today">Hôm nay</h1>
+            <div class="switch" id="mode">
+              <button data-layout="list" aria-label="Danh sách" data-label="List" aria-pressed="true">
+                <svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M3 6h.5M3 12h.5M3 18h.5" /></svg></button
+              ><button data-layout="board" aria-label="Bảng" data-label="Board" aria-pressed="false">
+                <svg viewBox="0 0 24 24">
+                  <rect x="3" y="4" width="18" height="16" rx="3" />
+                  <path d="M9 4v16M15 4v16" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <button id="local-profile" type="button" class="text-button" hidden></button>
+          <button id="hub-home" type="button" class="text-button" aria-haspopup="dialog" aria-controls="hub-dialog" hidden>CC Hub</button>
+          <p id="fleet-error" class="error-text" role="alert" hidden></p>
+          <div id="fleet-sessions"></div>
+
+          <button type="button" id="fleet-refresh" aria-label="Làm mới" data-label="Refresh">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" /></svg>
+          </button>
+        </section>
+        <div id="writing-menu" class="subnav" hidden>
+          <button data-view="drafts" data-en="Drafts">Bản nháp</button>
+          <button data-view="blog">Blog</button>
+          <button class="primary" id="new-draft" data-en="New draft">Viết bài</button>
+        </div>
+        <div id="library-menu" class="subnav" hidden>
+          <button data-view="inventory" data-en="Inventory">Sổ tay</button>
+          <button data-view="profile" data-en="Profile">Chân dung</button>
+          <button data-view="knowledge" data-en="Notes">Kho tri thức</button>
+          <button data-view="sources" data-en="Sources">Nguồn</button>
+          <button data-view="pending" data-en="For review">Cần duyệt</button>
+        </div>
+        <section id="blog-view" hidden></section>
+        <section id="inventory-view" hidden></section>
+        <section id="reading-view" hidden>
+          <div class="page-heading">
+            <div>
+              <h1 id="page-title">Chân dung</h1>
+            </div>
+          </div>
+          <div id="profile-actions" class="reader-actions">
+            <button id="copy-profile" class="secondary" data-en="Copy for AI">Sao chép cho AI</button
+            ><button id="download-profile" class="text-button" data-en="Download profile.md">Tải profile.md</button>
+          </div>
+          <label id="knowledge-search-wrap" class="search" hidden
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10" cy="10" r="6" />
+              <path d="m15 15 5 5" /></svg
+            ><input
+              id="knowledge-search"
+              type="search"
+              placeholder="Tìm trong kho tri thức"
+              data-placeholder="Search notes"
+              aria-label="Tìm trong kho tri thức"
+              data-label="Search notes"
+          /></label>
+          <div id="reading-body" class="manuscript">
+            <p class="muted">Đang đọc hồ sơ...</p>
+          </div>
+        </section>
+        <section id="editor-view" hidden>
+          <div class="editor-heading">
+            <span id="save-state" class="muted" role="status">Chưa lưu</span>
+            <div class="editor-tools">
+              <button id="download-draft" class="text-button" type="button" data-en="Download Markdown">Tải Markdown</button
+              ><button id="save-draft" class="secondary" type="button" data-en="Save draft">Lưu bản nháp</button>
+            </div>
+          </div>
+          <form id="editor-form">
+            <label class="sr-only" for="article-title" data-en="Title">Tiêu đề</label
+            ><input
+              id="article-title"
+              class="article-title"
+              placeholder="Tiêu đề"
+              data-placeholder="Title"
+              maxlength="200"
+              required
+            />
+            <div class="article-meta">
+              <label data-en="Kind"
+                >Thể loại<select id="article-kind">
+                  <option value="Note" data-en="Note">Ghi chú</option>
+                  <option value="Essay" data-en="Essay">Bài viết</option>
+                </select></label
+              ><label class="slug-field" data-en="Slug"
+                >Đường dẫn<input
+                  id="article-slug"
+                  placeholder="ten-bai-viet"
+                  data-placeholder="post-slug"
+                  maxlength="80"
+                  pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+              /></label>
+            </div>
+            <label class="field-label" for="article-summary" data-en="Summary">Giới thiệu ngắn</label
+            ><textarea
+              id="article-summary"
+              rows="2"
+              maxlength="2000"
+              placeholder="Tóm tắt ngắn"
+              data-placeholder="Short summary"
+            ></textarea>
+            <div class="writing-tabs" role="tablist" aria-label="Chế độ viết" data-label="Writing mode">
+              <button
+                id="edit-tab"
+                class="tab active"
+                type="button"
+                role="tab"
+                aria-selected="true"
+                aria-controls="article-body"
+                data-en="Write"
+              >
+                Viết</button
+              ><button
+                id="preview-tab"
+                class="tab"
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-controls="article-preview"
+                data-en="Preview"
+              >
+                Xem trước</button
+              ><span id="word-count">0 từ</span>
+            </div>
+            <label class="sr-only" for="article-body" data-en="Markdown body">Nội dung bài viết bằng Markdown</label
+            ><textarea
+              id="article-body"
+              class="article-body"
+              placeholder="Viết bằng Markdown…"
+              data-placeholder="Write in Markdown…"
+              maxlength="100000"
+              rows="18"
+              required
+            ></textarea>
+            <article id="article-preview" class="manuscript article-preview" hidden></article>
+          </form>
+          <div class="publication">
+            <div>
+              <strong data-en="Submit to blog">Đưa bài lên blog</strong>
+              <p data-en="Only the open post will be sent for review.">
+                Chỉ nội dung bài đang mở được chuyển sang blog để duyệt.
+              </p>
+            </div>
+            <button id="prepare-publish" class="primary" type="button" data-en="Review and create PR">Xem lại và tạo PR</button>
+          </div>
+          <p id="pr-link" class="pr-link" hidden></p>
+        </section>
+        <details class="context-panel" hidden>
+          <summary data-en="Personal context">Ngữ cảnh cá nhân</summary>
+          <div class="context-tabs" role="tablist" aria-label="Thông tin bổ sung" data-label="More information">
+            <button class="tab active" data-context="guide" role="tab" aria-selected="true" data-en="Guide">Gợi ý</button
+            ><button class="tab" data-context="sources" role="tab" aria-selected="false" data-en="Sources">Nguồn</button
+            ><button class="tab" data-context="pending" role="tab" aria-selected="false" data-en="For review">Cần duyệt</button>
+          </div>
+          <div id="context-body" class="context-body manuscript"></div>
+          <div class="context-footer" data-en="These notes stay private.">Ghi chú ở đây được giữ riêng.</div>
+        </details>
+
+        <div id="blog-links" hidden>
+          <a hidden target="_blank" rel="noreferrer"
+            >Decap CMS <span aria-hidden="true">↗</span></a
+          >
+          <a hidden target="_blank" rel="noreferrer"
+            ><span data-en="View blog">Xem blog</span> ↗</a
+          >
+        </div>
+      </main>
+      <div class="foot" hidden>
+        <form class="compose" id="fleet-form">
+          <div id="brief" hidden>
+            <label id="ticket-option"><input id="use-ticket" type="checkbox" /> <span data-en="Review one file with LoopKit">Kiểm chứng một tệp với LoopKit</span></label>
+            <div id="ticket-fields" hidden>
+              <input id="ticket-path" type="text" maxlength="180" placeholder="src/example.py" aria-label="Đường dẫn tệp" data-label="File path" />
+              <p id="ticket-info"></p>
+            </div>
+            <label for="fleet-scope" data-en="Scope">Phạm vi</label>
+            <textarea
+              id="fleet-scope"
+              rows="2"
+              maxlength="4000"
+              placeholder="Điều cần giữ nguyên"
+              data-placeholder="What should stay unchanged?"
+            ></textarea>
+            <label for="fleet-criteria" data-en="Done when">Xong khi</label>
+            <textarea
+              id="fleet-criteria"
+              rows="2"
+              maxlength="4000"
+              placeholder="Tiêu chí hoàn thành"
+              data-placeholder="Acceptance criteria"
+            ></textarea>
+            <div id="context-picker"></div>
+          </div>
+          <textarea
+            id="fleet-task"
+            required
+            maxlength="12000"
+            rows="1"
+            placeholder="Giao việc…"
+            data-placeholder="Assign a task…"
+            aria-label="Giao việc"
+            data-label="Assign a task"
+          ></textarea>
+          <div class="rail">
+            <div class="picker">
+              <select id="fleet-agent" aria-label="Agent" required></select
+              ><svg viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" /></svg>
+            </div>
+            <span class="sep"></span>
+            <div class="picker">
+              <select id="fleet-project" aria-label="Dự án" data-label="Project" required></select
+              ><svg viewBox="0 0 20 20"><path d="m5 8 5 5 5-5" /></svg>
+            </div>
+            <button
+              id="brief-toggle"
+              type="button"
+              aria-controls="brief"
+              aria-expanded="false"
+              aria-label="Phạm vi và tiêu chí"
+              data-label="Scope and acceptance criteria"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 7h4m4 0h10M3 17h10m4 0h4" />
+                <circle cx="9" cy="7" r="2" />
+                <circle cx="15" cy="17" r="2" />
+              </svg>
+            </button>
+            <button class="send" id="fleet-start" type="submit" aria-label="Giao việc" data-label="Start task">
+              <svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7" stroke-width="2" /></svg>
+            </button>
+          </div>
+          <p class="consent">
+            <span data-en="The model receives your request and any code it reads.">Model nhận yêu cầu và phần mã được đọc.</span>
+            <span id="agent-mode"></span>
+          </p>
+        </form>
+      </div>
+    </div>
+    <dialog id="fleet-detail" aria-labelledby="fleet-title">
+      <div class="line">
+        <span id="fleet-meta"></span><button id="close-session" aria-label="Đóng" data-label="Close">×</button>
+      </div>
+      <p id="session-error" class="error-text" role="alert" hidden></p>
+      <div class="session-heading">
+        <h2 id="fleet-title"></h2>
+        <span id="fleet-status" class="status-tag"></span>
+      </div>
+      <div id="fleet-controls" class="fleet-controls">
+        <button id="fleet-hub" type="button" class="text-button" aria-haspopup="dialog" aria-controls="hub-dialog" hidden>CC Hub</button>
+        <button id="fleet-pause" class="secondary" type="button" data-en="Pause">Tạm dừng</button
+        ><button id="fleet-resume" class="secondary" type="button" data-en="Resume">Tiếp tục</button
+        ><button id="fleet-stop" class="text-button danger" type="button" data-en="Stop">Dừng việc</button>
+      </div>
+      <div id="fleet-transcript" class="transcript" role="log" aria-label="Diễn biến công việc" data-label="Session log"></div>
+      <details id="fleet-changes" hidden>
+        <summary data-en="Changes in the copy">Thay đổi trong bản sao</summary>
+        <pre id="fleet-diff"></pre>
+      </details>
+      <div id="ticket-decision" hidden>
+        <button id="fleet-approve" type="button" class="primary" data-en="Approve locally">Duyệt tại máy</button>
+        <button id="fleet-reject" type="button" class="text-button" data-en="Reject">Từ chối</button>
+      </div>
+      <div class="output-actions">
+        <button id="fleet-pr" type="button" class="text-button" hidden data-en="Create public draft PR">Tạo draft PR công khai</button>
+        <a id="ticket-link" target="_blank" rel="noreferrer" hidden>GitHub ↗</a>
+        <button id="fleet-handoff" type="button" class="text-button" hidden data-en="Handoff">Bàn giao</button>
+        <button id="fleet-note" type="button" class="text-button" hidden data-en="Suggest note">Đề xuất ghi chú</button>
+        <button id="fleet-to-draft" class="text-button" type="button" hidden data-en="Write from result ↗">
+          Viết tiếp từ kết quả ↗</button
+        ><button id="fleet-folder" type="button" class="text-button" data-en="Open in Finder ↗">Mở trong Finder ↗</button>
+      </div>
+      <form id="fleet-follow-form" hidden>
+        <label for="fleet-follow" data-en="Follow-up">Yêu cầu tiếp theo</label
+        ><textarea
+          id="fleet-follow"
+          rows="3"
+          maxlength="20000"
+          required
+          placeholder="Muốn sửa gì trong kết quả vừa rồi?"
+          data-placeholder="What would you like changed?"
+        ></textarea
+        ><button id="fleet-follow-send" class="secondary" type="submit" data-en="Send follow-up">Gửi yêu cầu tiếp</button>
+      </form>
+    </dialog>
+
+    <dialog id="hub-dialog" aria-labelledby="hub-title">
+      <div class="line">
+        <h2 id="hub-title">CC Hub</h2>
+        <button id="hub-close" type="button" aria-label="Đóng" data-label="Close" autofocus>×</button>
+      </div>
+      <form id="hub-form" hidden>
+        <label for="hub-url" data-en="Session URL for this task">URL phiên cho công việc này</label>
+        <input id="hub-url" type="url" required autocomplete="off" spellcheck="false" placeholder="https://cc.khoindq.com/#/s/..." />
+        <div class="fleet-controls">
+          <button id="hub-link" class="secondary" data-en="Link">Liên kết</button>
+          <button id="hub-unlink" class="text-button" type="button" data-en="Unlink" hidden>Bỏ liên kết</button>
+        </div>
+      </form>
+      <div class="fleet-controls">
+        <a id="hub-open" target="_blank" rel="noopener noreferrer" hidden></a>
+        <a href="https://cc.khoindq.com/#/machines" target="_blank" rel="noopener noreferrer" data-en="Machines">Máy</a>
+        <a href="https://cc.khoindq.com/#/sched" target="_blank" rel="noopener noreferrer" data-en="Schedule">Lịch</a>
+        <button id="hub-qr-toggle" class="text-button" type="button" aria-controls="hub-qr" aria-expanded="false" data-en="CC Hub QR" hidden>QR CC Hub</button>
+      </div>
+      <img id="hub-qr" alt="Mã QR CC Hub" hidden />
+      <details id="phone" hidden>
+        <summary data-en="Control this Mac run">Điều khiển phiên trên Mac</summary>
+        <p data-en="Personal Mac only. Pairing starts Tailscale Serve on port 8443 until Workspace closes.">Chỉ dùng trên Mac cá nhân. Ghép đôi bật Tailscale Serve ở cổng 8443 đến khi đóng Workspace.</p>
+        <div class="fleet-controls">
+          <button id="phone-pair" class="secondary" type="button" data-en="Pair phone">Ghép điện thoại</button>
+          <button id="phone-revoke" class="text-button danger" type="button" data-en="Revoke">Hủy quyền</button>
+        </div>
+        <img id="phone-qr" alt="QR Fleet" hidden />
+        <small id="phone-caption" data-en="Scan once within 2 minutes. Pause, resume and stop for 30 minutes. A new code disconnects the last phone.">Quét một lần trong 2 phút. Tạm dừng, tiếp tục và dừng việc trong 30 phút. Mã mới ngắt điện thoại cũ.</small>
+      </details>
+      <p id="hub-status" role="status"></p>
+    </dialog>
+
+    <dialog id="appearance" aria-labelledby="appearanceTitle" closedby="any">
+      <div class="line">
+        <h2 id="appearanceTitle"></h2>
+        <button id="dismiss">×</button>
+      </div>
+      <div class="asset" data-image="avatar">
+        <span class="portrait"></span><strong></strong><button class="choose"></button><button class="remove" hidden></button>
+      </div>
+      <div class="asset" data-image="wallpaper">
+        <span class="swatch"></span><strong></strong><button class="choose"></button><button class="remove" hidden></button>
+      </div>
+      <div class="line" id="intensity" hidden>
+        <label for="strength"></label><input id="strength" type="range" min="10" max="100" step="5" value="85" /><output
+          for="strength"
+        ></output>
+      </div>
+      <input id="file" type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif" hidden />
+      <p id="feedback" role="alert"></p>
+      <small></small>
+    </dialog>
+
+    <dialog id="publish-dialog" aria-labelledby="publish-title">
+      <form method="dialog">
+        <div class="dialog-heading">
+          <h2 id="publish-title" data-en="Review your post">Xem lại bài trước khi gửi</h2>
+          <button value="cancel" class="icon-button" aria-label="Đóng" data-label="Close">×</button>
+        </div>
+        <p
+          class="description"
+          data-en="This creates a draft PR in the private blog repository. Cloudflare may immediately create a public preview. The post appears on the blog and RSS after review, merge and successful deployment."
+        >
+          Bước này tạo PR nháp trong repo blog riêng. Cloudflare có thể tạo đường dẫn xem trước công khai ngay khi gửi. Sau khi
+          bạn duyệt, merge và triển khai thành công, bài sẽ xuất hiện trên blog và RSS.
+        </p>
+        <article id="publish-preview" class="manuscript"></article>
+        <label class="confirm-label"
+          ><input id="publish-confirm" type="checkbox" /><span
+            data-en="I reviewed the whole post and agree to a PR that may have a public preview."
+            >Tôi đã kiểm tra toàn bộ bài và đồng ý tạo PR có thể có bản xem trước công khai.</span
+          ></label
+        >
+        <p id="publish-error" class="error-text" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button value="cancel" class="secondary" data-en="Back to writing">Quay lại viết</button
+          ><button id="confirm-publish" type="button" class="primary" disabled data-en="Create post PR">Tạo PR bài viết</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

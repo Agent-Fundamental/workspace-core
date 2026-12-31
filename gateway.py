@@ -1,0 +1,196 @@
+"""Personal Web, one process behind an HTTPS proxy. No desktop API or shell."""
+import asyncio
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import time
+
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+import desk
+import dispatch
+import dot
+
+COOKIE = "__Host-workspace"
+GUEST = "__Host-workspace-dot"
+HEADERS = {
+    "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    "Cross-Origin-Resource-Policy": "same-origin", "Strict-Transport-Security": "max-age=31536000",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; "
+                               "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+}
+ASSETS = {**desk.ASSETS, "/login.js": ("login.js", "text/javascript"), "/login.css": ("login.css", "text/css")}
+ASSETS.update({"/dot": ("dot.html", "text/html"), "/dot.js": ("dot.js", "text/javascript")})
+PUBLIC = {"/login.css", "/login.js", "/dot", "/dot.js"}
+ACTIONS = {"/api/library", "/api/draft", "/api/save", "/api/appearance", "/api/inventory", "/api/jobs"}
+BLOG = {"/api/blog", "/api/publish"}
+
+
+def response(data, status=200):
+    return JSONResponse(data, status_code=status, headers=HEADERS)
+
+
+def valid(token, digest):
+    return bool(digest and isinstance(token, str) and re.fullmatch(r"[\w-]{43}", token, re.ASCII)
+                and secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), digest))
+
+
+def run(path, data, enabled):
+    with closing(desk.connect()) as db:
+        if path == "/worker":
+            return dispatch.worker(db, enabled, data)
+        if path == "/api/jobs":
+            return dispatch.request(db, data, enabled, inventory_root=desk.LOCAL / "inventory")
+        if path == "/api/library":
+            return dict(desk.library(db), blog=bool(desk.delivery.REPO and os.environ.get("GH_TOKEN")))
+        if path == "/api/inventory":
+            targets = dispatch.request(db, {"action": "list"}, enabled)["targets"]
+            projects = {p for target in enabled for p in targets[target]["projects"]} | {"scratch"}
+            result = desk.inventory.request(desk.LOCAL / "inventory", db, data, projects)
+            if data["action"] == "list":
+                result["projects"] = sorted(projects)
+            return result
+        if path == "/api/appearance":
+            return desk.appearance(db, data)
+        if path == "/api/draft":
+            return desk.load_draft(db, data)
+        if path == "/api/blog":
+            return desk.cms.request(data)
+        return desk.change(db, path, data)
+
+
+def create():
+    os.umask(0o077)
+    origin = os.environ.get("WORKSPACE_ORIGIN") or "https://" + os.environ.get("RAILWAY_PUBLIC_DOMAIN", "")
+    if not re.fullmatch(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)+", origin):
+        raise ValueError("Set WORKSPACE_ORIGIN to your exact HTTPS origin.")
+    keys = {k: os.getenv("WORKSPACE_" + k.upper() + "_HASH") for k in ("owner", "pc", "hub")}
+    keys = {k: v for k, v in keys.items() if v}
+    if ("owner" not in keys or len(set(keys.values())) != len(keys)
+            or any(not re.fullmatch("[a-f0-9]{64}", v) for v in keys.values())):
+        raise ValueError("Configure separate key hashes with setup_keys.py.")
+    root = Path(os.environ.get("WORKSPACE_DATA", "/data"))
+    if not root.is_absolute() or root.resolve() != root or root == Path("/") or desk.runner.ORG:
+        raise ValueError("Web needs a dedicated absolute data directory.")
+    if os.getenv("RAILWAY_PROJECT_ID") and os.getenv("RAILWAY_VOLUME_MOUNT_PATH") != str(root):
+        raise ValueError("Mount a persistent Railway volume at WORKSPACE_DATA before starting.")
+    desk.runner.DATA = root
+    desk.LOCAL = root / ".desk"
+    desk.LOCAL.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if desk.LOCAL.resolve() != desk.LOCAL or (desk.LOCAL / "drafts.sqlite3").is_symlink():
+        raise ValueError("Use a private data volume without symlinks.")
+    with closing(desk.connect()) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
+        dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
+    sessions = {}
+    access = dot.Access()
+
+    def companion(data, guest):
+        with closing(desk.connect()) as db:
+            return access.request(db, desk.LOCAL / "inventory", set(keys) - {"owner"}, data, guest)
+
+    async def route(req):
+        path = req.url.path
+        if path == "/health" and req.method == "GET":
+            return response({"ready": True})
+        if req.headers.getlist("host") != [origin[8:]] or req.headers.getlist("x-forwarded-proto") != ["https"]:
+            return response({}, 403)
+        cookie = req.cookies.get(COOKIE)
+        signed_in = sessions.get(cookie, 0) > time.monotonic()
+        if req.method == "GET" and path in ASSETS:
+            asset, mime = ASSETS[path]
+            if not signed_in and path not in PUBLIC:
+                if path != "/":
+                    return response({}, 401)
+                asset = "login.html"
+            text = desk.read("web/" + asset)
+            if asset == "index.html":
+                text = text.replace('<html lang="vi">', '<html lang="vi" data-web>')
+            return Response(text, media_type=mime, headers=HEADERS)
+        if req.method != "POST":
+            return response({}, 404)
+        if req.headers.getlist("content-type") != ["application/json"]:
+            return response({}, 415)
+        enabled = set(keys) - {"owner"}
+        if path == "/worker":
+            auth = req.headers.get("authorization", "")
+            target = next((k for k in enabled if auth.startswith("Bearer ") and valid(auth[7:], keys[k])), None)
+            if not target or "origin" in req.headers or "cookie" in req.headers:
+                return response({}, 401)
+        else:
+            if req.headers.getlist("origin") != [origin] or req.headers.getlist("x-desk") != ["1"]:
+                return response({}, 403)
+            if path in {"/dot/start", "/dot/api"} and signed_in:
+                return response({}, 403)
+            if path not in {"/api/login", "/dot/start", "/dot/api"} and not signed_in:
+                return response({}, 401)
+            if path == "/api/logout":
+                sessions.pop(cookie, None)
+                result = response({})
+                result.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
+                return result
+            if path not in ACTIONS | {"/api/login", "/api/dot", "/dot/start", "/dot/api"} and not (
+                    path in BLOG and desk.delivery.REPO and os.environ.get("GH_TOKEN")):
+                return response({}, 404)
+        try:
+            limit = 6000000 if path == "/api/appearance" else 256 if path == "/api/login" else 512000
+            if path.startswith("/dot/"):
+                limit = 32000
+            buf = bytearray()
+            async with asyncio.timeout(12):
+                async for part in req.stream():
+                    if len(buf) + len(part) > limit:
+                        return response({}, 413)
+                    buf.extend(part)
+            data = json.loads(buf)
+            if not isinstance(data, dict):
+                return response({}, 400)
+            if path == "/dot/start":
+                token, info = await run_in_threadpool(access.start, req.cookies.get(GUEST))
+                result = response(info)
+                result.set_cookie(GUEST, token, secure=True, httponly=True, samesite="strict", max_age=2400)
+                return result
+            if path in {"/dot/api", "/api/dot"}:
+                guest = req.cookies.get(GUEST, "") if path == "/dot/api" else None
+                return response(await run_in_threadpool(companion, data, guest))
+            if path == "/api/login":
+                if not valid(data.get("key"), keys["owner"]):
+                    await asyncio.sleep(0.35)
+                    return response({}, 401)
+                token = secrets.token_urlsafe(32)
+                while len(sessions) >= 12:
+                    sessions.pop(next(iter(sessions)))
+                sessions[token] = time.monotonic() + 43200
+                result = response({})
+                result.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="strict", max_age=43200)
+                return result
+            result = await run_in_threadpool(run, path, data, target if path == "/worker" else enabled)
+            return response(result)
+        except PermissionError:
+            return response({}, 403)
+        except desk.inventory.Unavailable:
+            return response({"error": "Notes temporarily unavailable."}, 503)
+        except desk.Conflict as exc:
+            return response({"error": str(exc), "busy": isinstance(exc, desk.Busy)}, 409)
+        except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
+            return response({"error": "Kiểm tra nội dung, quyền và trạng thái hiện tại."}, 400)
+        except (sqlite3.Error, TimeoutError):
+            return response({"error": "Thử lại sau."}, 503)
+        except Exception:
+            return response({"error": "Thao tác chưa hoàn tất."}, 502)
+
+    return Starlette(routes=[Route("/{path:path}", route, methods=["GET", "POST"])])
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(create(), host="0.0.0.0", port=int(os.getenv("PORT", "8000")), proxy_headers=False,
+                access_log=False, limit_concurrency=64)

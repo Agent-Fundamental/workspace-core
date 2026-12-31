@@ -1,2 +1,64 @@
-# workspace-core
-A local workspace for isolated teams and a personal web desk for remote agents.
+# Workspace Core
+
+Run a local desk for an organization or a personal web desk with outbound workers. The two deployments share code. Keep their data, sign-ins, machines and network access separate. The web deployment is for one owner.
+
+## Local on macOS
+
+Use Python 3.11+ with SQLite FTS5. Run `sh install.sh local` from this directory. If an employer manages Python, use its approved environment or offline wheel mirror.
+
+- Open `Bàn làm việc.command` for personal work. Default data lives in `~/.local/share/workspace-core`. A private launcher can set absolute `WORKSPACE_DATA` and `WORKSPACE_RUNS` paths. Markdown profiles and notes stay under the data root.
+- Run `./"Công việc.command" example` to create a disabled company profile. Replace example with a separate lowercase slug per organization. Configure `~/.config/workspace-hub/example/settings.json`, select only approved Kiro or Claude models, and supply `network_check`, an approved HTTPS URL resolving to a private IP and returning 2xx without credentials. Use the profile's `cli/` as HOME for sign-in. Confirm the account and set `enabled` to true, then reopen. Projects map slugs to local Git checkouts in the profile's `projects.json`.
+- The company desk binds to loopback. The network probe checks reachability before CLI use. It cannot enforce the provider's network egress or distinguish shared keychains. Use OS accounts and network policy for isolation. No automatic fallback to external providers, personal drafts, phone proxy or web queue.
+- Local verified tickets use [Agent Fleet](https://github.com/Agent-Fundamental/agent-fleet), [LoopKit](https://github.com/Agent-Fundamental/loopkit) 1.5.0 and [AI Delivery Bible](https://github.com/Agent-Fundamental/ai-delivery-bible) checks. Install those in the selected Python environment with the approved CLIs. Run `fleet doctor --strict`. Personal tickets use Codex and agy. Select `pro` or `plus` under the personal profile for per-ticket budgets. Reviewed changes require explicit approval. [chist](https://github.com/Agent-Fundamental/chist) handles personal handoffs.
+
+## Personal Web
+
+1. Run `sh install.sh keys` on a trusted personal machine. Store the three private keys in a password manager. Upload only the variables from the new `hashes.env` to the service. Omit an unused worker hash to disable that destination. Keep the owner key in the browser login flow only.
+2. Deploy this repository's Dockerfile to one Railway service with one replica, a generated HTTPS domain and a persistent volume at `/data`. Use `WORKSPACE_ORIGIN=https://desk.example.org` for a custom hostname, without a trailing slash. Railway's generated public domain is the default. A VPS can run the same image with a private persistent volume and a TLS proxy that sets Host and overwrites X-Forwarded-Proto with https. Expose only the proxy.
+3. Check `/health` and log in. Sessions expire after 12 hours or restart. The volume holds jobs, output, approved notes, drafts and images. Back up the stopped volume before upgrades. Keep sensitive data out of the queue. There is no automatic sync from Local.
+4. On a personal Linux PC or WSL2, install and sign in to Codex or agy as a dedicated unprivileged user. On a dedicated Linux VM, use Claude CLI. From this checkout, run `sh install.sh pc` or `sh install.sh hub` and enter the origin and matching worker key. The installer polls once and can execute the first queued job. Keep `python3 worker.py pc` or `python3 worker.py hub` running while available. Each worker requires Python 3.11+ and its CLI. No inbound port or VPN required.
+5. Start with a short scratch task. PC project mappings under `~/.config/workspace-worker/pc.json` may point at trusted personal checkouts with a current origin/main. Fetch before use. Edit the models mapping by agent id (codex, gemini, claude) and restart the worker. Never point at employer data. Worker copies remain on that machine in `~/.local/share/workspace-worker`. Review them there. No branch push, merge or deployment is triggered by a job.
+
+Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim reserves the configured duration against `WORKSPACE_DAILY_MINUTES` (default 120, UTC). This is a runtime budget. Usage and dollar amounts are shown only when reported. A missing heartbeat for 90 seconds marks a job lost. Check the machine before retrying. A stop request needs worker acknowledgement. Only selected approved notes are copied at enqueue time. Revoking a note does not retract a queued copy.
+
+For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a trusted host only after confirming API compatibility, a private VM and permission to use a separate API token. The bridge opens a session at cc.khoindq.com and sends the prompt there. Its API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
+
+### Railway configuration
+
+The [Railway IaC file](.railway/railway.ts) manages the `workspace-web` service and its 5 GB volume in Singapore. Set secrets and the HTTPS domain in Railway. Before adopting this file for an existing deployment, match the project, service, volume name, size and region to that deployment. Back up the volume first.
+
+From the repository root, install the authoring SDK with `npm install --no-save --no-package-lock --ignore-scripts railway@3.26.0`. Use the Railway CLI to link the intended project and environment.
+
+1. Before deploying a revision that removes `railway.toml`, run `railway config migrate status` in each affected environment. If it lists `workspace-web` as reading Config as Code, including an auto-detected file, run [cutover](https://docs.railway.com/infrastructure-as-code#cutover) with `railway config migrate cutover --service workspace-web`. Check status again and proceed only when the service no longer reads Config as Code. Keep the local snapshot for `railway config migrate undo`. For an auto-detected file, restoring the old configuration also requires setting the file path in the dashboard.
+2. Run `railway config plan` and inspect the changes before `railway config apply`. Stop if the plan would detach, replace or shrink the volume.
+3. Deploy the Dockerfile separately and check `/health`. Confirm the service still mounts the original volume at `/data`.
+
+## Pair a Dot with Personal Web
+
+1. Ask Dot to open your Web origin followed by `/dot` in a separate cloud browser and return the code. Never share owner or worker keys. A code lasts five minutes.
+2. In your own browser, open Work, choose a project under New job, then optionally choose up to three approved notes under Context for this task. Open Connect Dot, enter the code and confirm the scope. Start with scratch and no notes. Only pair a browser you trust.
+3. Ask Dot to refresh. It can use the page or the [WebMCP tools](https://developers.openai.com/blog/webmcp-with-dots) where supported. `list_jobs` shows project activity, worker availability and the account's daily minutes. Other jobs' prompts and outputs stay private. `read_context` returns only the selected notes. There is no automatic history or profile sync.
+4. To enable `propose_job`, opt in when pairing. Each pairing allows eight proposals, one pending at a time. Review the exact prompt, target and minutes in Work before approving or rejecting. Only the displayed prompt goes to the worker. Dot can see that job's output and reported usage. PC jobs can wait offline. Claude requires an online Hub worker. A separate Codex Cloud environment is optional and does not take jobs from this queue.
+5. Use Revoke access in Work to disconnect. One browser can be paired at a time. Pairing and pending proposals expire after 30 minutes or a Web restart. Retirement or expiry of a selected note ends access on the next read. Approved jobs remain in the queue. Stop them separately in Work. Revocation cannot recall data already read.
+
+## Update a paired PC
+
+Stop the previous worker when idle. Keep the new checkout in a stable location in your WSL home. Run `sh install.sh pc-update` with Python 3.11+, Git and Windows interop available. It reuses the existing PC key and model choices, registers the public Workspace Core project, enables a minimized shortcut for this Windows user at sign-in and starts the worker in the current terminal. The shortcut needs the same WSL distribution and CLI paths. It does not start before sign-in or keep a sleeping PC awake. Stop with Ctrl+C. Disable future launches with `python3 setup_pc.py --startup off`.
+
+With Codex installed, look for `Codex file check: PASS` during the update. This reads a temporary file under the worker's permissions without calling a model. If it fails, check the Linux CLI installation in WSL before sending project jobs. Keep the sandbox enabled.
+
+For manual startup, run `python3 setup_pc.py --add workspace`, then `python3 worker.py pc`. Refresh public snapshots with the same setup command. Add any of `fleet loopkit bible chist` after `--add` as needed. Until Workspace Core lands on main, its snapshot uses origin/feat/workspace-core. For your own trusted personal checkout, fetch origin/main and use `python3 setup_pc.py --project example=/absolute/path`. Restart after changing project or model settings. Review copied files before sending tasks to a model. File filters cannot detect every secret.
+
+For a dedicated CC Hub VM, sign in to Claude there and run `sh install.sh hub-start` inside a terminal or tmux session. Enter only the HTTPS origin and the separate Hub worker key when prompted. Leave it running. Verify the Hub target shows Claude online and try a scratch job. VM mode is text only. Do not run the API bridge at the same time.
+
+Update Web and workers independently. New workers report input, output and cache details on completion when supported by both ends. Cached tokens are part of input. Older jobs retain their original totals. CLI usage is not a billing estimate.
+
+## Blog and verification
+
+From Inventory, import a personal Markdown file (UTF-8, up to 64 KB). Review and trim it locally before submitting up to 2,000 characters. A profile.md, fleet.md or SKILL.md preselects the corresponding category. Review the scope and approve separately. A finished job can also propose a note. Use Start draft on a current approved item to copy it into a personal draft, or download Markdown. No folder sync or automatic publishing. Keep company material and credentials out of Web.
+
+Writing and local drafts work without GitHub. The optional editorial integration expects a private repository on main with the supported content/posts Markdown layout. Set `WORKSPACE_BLOG_REPO` to owner/repository and optionally `WORKSPACE_BLOG_URL` to an HTTPS origin. Use GitHub CLI authentication locally or a repository-scoped GH_TOKEN on Web. Review the exact manuscript before submitting a draft PR. Preview builds may be public.
+
+Run `python -m pip install -r requirements.txt pytest httpx`, `python -m pytest ci -q`, `python ci/check_contracts.py` and, with WORKSPACE_ORIGIN set, `python ci/check_runtime.py`. Tests use a temporary store, fake keys and simulated provider replies. No cloud account required.
+
+MIT. See [LICENSE](LICENSE).

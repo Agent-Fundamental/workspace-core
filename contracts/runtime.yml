@@ -1,0 +1,7 @@
+version: 1
+checks:
+  - id: RT1-workspace-ready
+    target: Web
+    why: The process must initialize its volume and queue before accepting work.
+    cmd: curl --silent --show-error --fail --max-time 5 "${WORKSPACE_ORIGIN:?}/health"
+    expect_re: ['"ready":true']

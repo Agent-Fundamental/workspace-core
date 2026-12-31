@@ -1,0 +1,283 @@
+import asyncio
+from contextlib import closing
+import hashlib
+import shutil
+import secrets
+import sqlite3
+import subprocess
+
+import httpx
+import pytest
+
+import desk
+import dispatch
+import dot
+import gateway
+import inventory
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Requires Node.js")
+def test_registration_recovers_after_partial_failure():
+    subprocess.run(["node", "-e", """
+      const assert = require('node:assert/strict');
+      const calls = [], element = {};
+      const document = {getElementById: () => element, querySelector: () => element,
+        modelContext: {registerTool: async ({name}) => {
+          calls.push(name);
+          if (calls.length === 2) throw Error('temporary');
+        }}};
+      const page = {document, window:{}, navigator:{}, fetch: () => new Promise(() => {}), clearTimeout};
+      require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
+      (async () => {
+        await page.register(true);
+        await page.register(true);
+        await page.register(true);
+        assert.deepEqual(calls, ['list_jobs', 'read_context', 'read_context', 'propose_job']);
+        assert.equal(element.textContent, 'WebMCP ready');
+      })().catch(e => { console.error(e); process.exitCode = 1; });
+    """], check=True, timeout=10)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Requires Node.js")
+def test_paired_reload_retries_first_read():
+    subprocess.run(["node", "-e", """
+      const assert = require('node:assert/strict');
+      const paths = [], calls = [];
+      const document = {getElementById: () => ({}), querySelector: () => ({})};
+      const page = {document, window:{}, navigator:{}, clearTimeout, setTimeout: fn => calls.push(fn),
+        fetch: async path => {
+          paths.push(path);
+          return paths.length === 1 ? {ok:true, json:async () => ({})} : {status:503};
+        }};
+      require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
+      setImmediate(() => {
+        calls.at(-1)();
+        setImmediate(() => assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']));
+      });
+    """], check=True, timeout=10)
+
+
+def test_legacy_note_checked_on_every_read(tmp_path):
+    with closing(sqlite3.connect(":memory:")) as db:
+        note = inventory.request(tmp_path, db, dict(action="propose", title="Style", body="Concise",
+                                 kind="profile", project="", source="Author"), set())["item"]
+        inventory.request(tmp_path, db, dict(action="approve", id=note["id"], rev=1), set())
+        access = dot.Access()
+        token, code = access.start(None)
+        link = dict(action="link", project="scratch", proposals=False, notes=[note["id"]], **code)
+        access.request(db, tmp_path, set(), link)
+        path = tmp_path / (note["id"] + ".md")
+        path.write_text(path.read_text().replace("Concise", "x" * 43))
+        with pytest.raises(ValueError):
+            access.request(db, tmp_path, set(), dict(action="read"), token)
+        assert access.active is None
+
+
+def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
+    origin = "https://desk.example.org"
+    key = secrets.token_urlsafe(32)
+    monkeypatch.setenv("WORKSPACE_OWNER_HASH", hashlib.sha256(key.encode()).hexdigest())
+    monkeypatch.setenv("WORKSPACE_PC_HASH", "1" * 64)
+    monkeypatch.setenv("WORKSPACE_ORIGIN", origin)
+    monkeypatch.setenv("WORKSPACE_DATA", str(tmp_path))
+    monkeypatch.delenv("RAILWAY_PROJECT_ID", raising=False)
+    monkeypatch.setattr(desk, "LOCAL", tmp_path)
+    monkeypatch.setattr(desk.runner, "DATA", tmp_path)
+    headers = {"x-forwarded-proto": "https", "origin": origin, "x-desk": "1"}
+
+    async def run():
+        opts = dict(base_url=origin, transport=httpx.ASGITransport(app=gateway.create()), headers=headers)
+        async with httpx.AsyncClient(**opts) as owner, httpx.AsyncClient(**opts) as guest, httpx.AsyncClient(**opts) as other:
+            assert (await guest.get("/dot")).is_success
+            assert (await guest.post("/dot/start", json={}, headers={"origin":"https://other.org"})).status_code == 403
+            code = (await guest.post("/dot/start", json={})).json()["code"]
+            assert (await owner.post("/api/login", json={"key": key})).is_success
+            assert (await owner.post("/api/inventory", json={"action":"list"})).json()["projects"] == ["scratch"]
+            assert (await owner.post("/dot/start", json={})).status_code == 403
+            link = dict(action="link", project="scratch", notes=[], code=code, proposals=False)
+            session = (await owner.post("/api/dot", json=link)).json()["id"]
+            assert (await other.post("/dot/api", json={"action":"read"})).status_code == 403
+            assert (await guest.post("/dot/api", json={"action":"approve"})).status_code == 403
+            for path in ("dot", "inventory", "library", "jobs", "publish"):
+                assert (await guest.post("/api/" + path, json={"action":"list"})).status_code == 401
+            read = (await guest.post("/dot/api", json={"action":"read"})).json()
+            assert not read["proposals"] and "id" not in read and read["context"] == ""
+            proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
+            assert (await guest.post("/dot/api", json=proposal)).status_code == 400
+            assert (await owner.post("/api/dot", json=dict(action="revoke", id=session))).is_success
+            assert (await guest.post("/dot/api", json={"action":"read"})).status_code == 403
+            assert (await owner.post("/api/dot", json=link)).status_code == 400
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("agent,target", [("codex", "pc"), ("gemini", "pc"), ("claude", "hub")])
+def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
+    db = sqlite3.connect(":memory:")
+    access = dot.Access()
+    token, pairing = access.start(None)
+    def request(action, guest=None, **data):
+        return access.request(db, tmp_path, {"pc", "hub"}, dict(action=action, **data), guest)
+
+    profile = inventory.request(tmp_path, db, dict(action="propose", title="Style", body="Concise",
+                                kind="profile", project="", source="Author"), set())["item"]
+    link = dict(project="scratch", notes=[profile["id"]], proposals=True, **pairing)
+    with pytest.raises(ValueError):
+        request("link", **link)
+    inventory.request(tmp_path, db, dict(action="approve", id=profile["id"], rev=1), set())
+    claim = dict(action="claim", agents=[agent], projects=["scratch"])
+    dispatch.worker(db, target, claim)
+    dispatch.request(db, dict(action="create", id="a" * 32, project="scratch", prompt="Owner only",
+                             target=target, agent=agent, minutes=5, due=0), {target})
+    dispatch.request(db, dict(action="cancel", id="a" * 32), {target})
+    request("link", **link)
+    snapshot = request("read", token)
+    assert "Concise" in snapshot["context"] and "Owner only" not in str(snapshot)
+    assert snapshot["activity"][0]["status"] == "cancelled"
+    proposal = dict(prompt="Summarize", agent=agent, minutes=3)
+    with pytest.raises(ValueError):
+        request("propose", token, project="other", **proposal)
+    first = request("propose", token, **proposal)["jobs"][0]
+    with monkeypatch.context() as patch:
+        def unavailable(*args):
+            raise OSError("Temporarily offline")
+        patch.setattr(inventory, "_read", unavailable)
+        with pytest.raises(inventory.Unavailable):
+            request("approve", id=first["id"])
+    assert request("read", token)["jobs"] == [first]
+    assert first == request("propose", token, **proposal)["jobs"][0]
+    assert not dispatch.worker(db, target, claim)["job"]
+    request("reject", id=first["id"])
+    with pytest.raises(ValueError):
+        request("approve", id=first["id"])
+    job = request("propose", token, **proposal)["jobs"][-1]
+    assert job["id"] != first["id"] and job["status"] == "pending"
+    with pytest.raises(ValueError):
+        request("approve", id=job["id"], prompt="Different")
+    monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "2")
+    with pytest.raises(ValueError):
+        request("approve", id=job["id"])
+    assert not db.execute("SELECT 1 FROM dispatch_jobs WHERE id=?", (job["id"],)).fetchone()
+    monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "5")
+    request("approve", id=job["id"])
+    with pytest.raises(ValueError):
+        request("approve", id=job["id"])
+    picked = dispatch.worker(db, target, claim)["job"]
+    assert picked["id"] == job["id"] and picked["prompt"] == "Summarize"
+    dispatch.worker(db, target, dict(action="finish", id=job["id"], lease=picked["lease"], status="done",
+                                    output="Done", tokens=20, usd=0.01))
+    result = request("read", token)
+    assert result["budget"]["used"] == 3 and result["jobs"][-1]["tokens"] == 20
+    assert result["jobs"][-1]["output"] == "Done" and "lease" not in str(result)
+    inventory.request(tmp_path, db, dict(action="retire", id=profile["id"], rev=2), set())
+    with pytest.raises(ValueError):
+        request("read", token)
+    with pytest.raises(PermissionError):
+        request("read", token)
+    db.close()
+
+
+def test_approval_rechecks_route_before_commit(tmp_path, monkeypatch):
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access()
+        token, pairing = access.start(None)
+        def request(action, guest=None, **data):
+            return access.request(db, tmp_path, {"pc"}, dict(action=action, **data), guest)
+        request("link", project="scratch", notes=[], proposals=True, **pairing)
+        job = request("propose", token, agent="codex", prompt="test", minutes=1)["jobs"][0]
+        original = dispatch.request
+        def changed(db, data, *args, **kwargs):
+            snapshot = original(db, data, *args, **kwargs)
+            if data["action"] == "list":
+                dispatch.worker(db, "pc", dict(action="claim", projects=[], agents=[]))
+            return snapshot
+        monkeypatch.setattr(dispatch, "request", changed)
+        with pytest.raises(ValueError, match="Destination unavailable"):
+            request("approve", id=job["id"])
+        assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
+        assert request("read", token)["jobs"][0]["status"] == "pending"
+
+
+def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
+    access = dot.Access()
+    db = sqlite3.connect(":memory:")
+    token, pairing = access.start(None)
+    for _ in range(130):
+        access.start(None)
+    assert access.start(token) == (token, pairing)
+    assert not access.used
+    link = dict(action="link", project="scratch", notes=[], proposals=False, **pairing)
+    def request(data, guest=None):
+        return access.request(db, tmp_path, {"pc"}, data, guest)
+    with pytest.raises(ValueError):
+        request(dict(link, code=pairing["code"][:24] + "0" * 24))
+    first = request(link)
+    with pytest.raises(PermissionError):
+        request({"action": "read"}, pairing["code"])
+    request(dict(action="revoke", id=first["id"]))
+    with pytest.raises(ValueError):
+        request(link)
+    token, pairing = access.start(token)
+    second = request(dict(link, **pairing))
+    with pytest.raises(ValueError):
+        request(dict(action="revoke", id=first["id"]))
+    assert request({"action":"read"})["id"] == second["id"]
+    db.close()
+
+
+def test_read_only_without_workers(tmp_path):
+    db = sqlite3.connect(":memory:")
+    access = dot.Access()
+    token, pairing = access.start(None)
+    link = dict(action="link", project="scratch", notes=[], proposals=False, **pairing)
+    with pytest.raises(ValueError):
+        access.request(db, tmp_path, set(), dict(link, proposals=True))
+    access.request(db, tmp_path, set(), link)
+    assert access.request(db, tmp_path, set(), {"action": "read"}, token)["routes"] == {}
+    db.close()
+
+
+def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
+    db = sqlite3.connect(":memory:")
+    access = dot.Access()
+    token, pairing = access.start(None)
+    for i in range(51):
+        key = f"{i:032x}"
+        dispatch.request(db, dict(action="create", id=key, project="other" if i else "scratch", prompt="Test",
+                                  target="pc", agent="codex", minutes=1, due=0), {"pc"})
+        dispatch.request(db, dict(action="cancel", id=key), {"pc"})
+    monkeypatch.setattr(dot, "MAX_PROPOSALS", 1)
+    state = access.request(db, tmp_path, {"pc"}, dict(action="link", project="scratch", notes=[], proposals=True, **pairing))
+    assert len(state["activity"]) == 1 and state["remaining"] == 1
+    proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
+    job = access.request(db, tmp_path, {"pc"}, proposal, token)["jobs"][0]
+    assert access.request(db, tmp_path, {"pc"}, dict(action="reject", id=job["id"]))["remaining"] == 0
+    with pytest.raises(ValueError, match="Revoke access"):
+        access.request(db, tmp_path, {"pc"}, dict(proposal, prompt="Another"), token)
+    db.close()
+
+
+def test_expiry_and_offline(tmp_path, monkeypatch):
+    db = sqlite3.connect(":memory:")
+    access = dot.Access()
+    token, pairing = access.start(None)
+    def request(action, guest=None, **data):
+        return access.request(db, tmp_path, {"pc", "hub"}, dict(action=action, **data), guest)
+    now = dot.time.monotonic()
+    monkeypatch.setattr(dot.time, "monotonic", lambda: now + 301)
+    with pytest.raises(ValueError):
+        request("link", project="scratch", notes=[], proposals=True, **pairing)
+    token, pairing = access.start(token)
+    request("link", project="scratch", notes=[], proposals=True, **pairing)
+    pc = request("propose", token, prompt="Wait for PC", agent="codex", minutes=1)["jobs"][0]
+    assert request("approve", id=pc["id"])["jobs"][0]["status"] == "queued"
+    job = request("propose", token, prompt="Offline", agent="claude", minutes=2)["jobs"][-1]
+    with pytest.raises(ValueError):
+        request("approve", id=job["id"])
+    assert not dispatch.worker(db, "hub", dict(action="claim", agents=["claude"], projects=["scratch"]))["job"]
+    access.active["expires"] = 0
+    with pytest.raises(PermissionError):
+        request("read", token)
+    with pytest.raises(ValueError):
+        request("approve", id=job["id"])
+    assert dispatch.worker(db, "pc", dict(action="claim", agents=["codex"], projects=["scratch"]))["job"]["id"] == pc["id"]
+    db.close()
