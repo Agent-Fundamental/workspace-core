@@ -7,3 +7,6 @@ __pycache__/
 *.sqlite*
 *.pem
 .DS_Store
+node_modules/
+.railway/*
+!.railway/railway.ts

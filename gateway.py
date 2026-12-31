@@ -17,8 +17,10 @@ from starlette.routing import Route
 
 import desk
 import dispatch
+import dot
 
 COOKIE = "__Host-workspace"
+GUEST = "__Host-workspace-dot"
 HEADERS = {
     "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
     "Cross-Origin-Resource-Policy": "same-origin", "Strict-Transport-Security": "max-age=31536000",
@@ -26,7 +28,8 @@ HEADERS = {
                                "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 }
 ASSETS = {**desk.ASSETS, "/login.js": ("login.js", "text/javascript"), "/login.css": ("login.css", "text/css")}
-PUBLIC = {"/login.css", "/login.js"}
+ASSETS.update({"/dot": ("dot.html", "text/html"), "/dot.js": ("dot.js", "text/javascript")})
+PUBLIC = {"/login.css", "/login.js", "/dot", "/dot.js"}
 ACTIONS = {"/api/library", "/api/draft", "/api/save", "/api/appearance", "/api/inventory", "/api/jobs"}
 BLOG = {"/api/blog", "/api/publish"}
 
@@ -50,8 +53,11 @@ def run(path, data, enabled):
             return dict(desk.library(db), blog=bool(desk.delivery.REPO and os.environ.get("GH_TOKEN")))
         if path == "/api/inventory":
             targets = dispatch.request(db, {"action": "list"}, enabled)["targets"]
-            projects = {p for target in enabled for p in targets[target]["projects"]}
-            return desk.inventory.request(desk.LOCAL / "inventory", db, data, projects | {"scratch"})
+            projects = {p for target in enabled for p in targets[target]["projects"]} | {"scratch"}
+            result = desk.inventory.request(desk.LOCAL / "inventory", db, data, projects)
+            if data["action"] == "list":
+                result["projects"] = sorted(projects)
+            return result
         if path == "/api/appearance":
             return desk.appearance(db, data)
         if path == "/api/draft":
@@ -85,6 +91,11 @@ def create():
         db.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
         dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
     sessions = {}
+    access = dot.Access()
+
+    def companion(data, guest):
+        with closing(desk.connect()) as db:
+            return access.request(db, desk.LOCAL / "inventory", set(keys) - {"owner"}, data, guest)
 
     async def route(req):
         path = req.url.path
@@ -117,18 +128,22 @@ def create():
         else:
             if req.headers.getlist("origin") != [origin] or req.headers.getlist("x-desk") != ["1"]:
                 return response({}, 403)
-            if path != "/api/login" and not signed_in:
+            if path in {"/dot/start", "/dot/api"} and signed_in:
+                return response({}, 403)
+            if path not in {"/api/login", "/dot/start", "/dot/api"} and not signed_in:
                 return response({}, 401)
             if path == "/api/logout":
                 sessions.pop(cookie, None)
                 result = response({})
                 result.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict")
                 return result
-            if path not in ACTIONS | {"/api/login"} and not (
+            if path not in ACTIONS | {"/api/login", "/api/dot", "/dot/start", "/dot/api"} and not (
                     path in BLOG and desk.delivery.REPO and os.environ.get("GH_TOKEN")):
                 return response({}, 404)
         try:
             limit = 6000000 if path == "/api/appearance" else 256 if path == "/api/login" else 512000
+            if path.startswith("/dot/"):
+                limit = 32000
             buf = bytearray()
             async with asyncio.timeout(12):
                 async for part in req.stream():
@@ -138,6 +153,14 @@ def create():
             data = json.loads(buf)
             if not isinstance(data, dict):
                 return response({}, 400)
+            if path == "/dot/start":
+                token, info = await run_in_threadpool(access.start, req.cookies.get(GUEST))
+                result = response(info)
+                result.set_cookie(GUEST, token, secure=True, httponly=True, samesite="strict", max_age=2400)
+                return result
+            if path in {"/dot/api", "/api/dot"}:
+                guest = req.cookies.get(GUEST, "") if path == "/dot/api" else None
+                return response(await run_in_threadpool(companion, data, guest))
             if path == "/api/login":
                 if not valid(data.get("key"), keys["owner"]):
                     await asyncio.sleep(0.35)
@@ -151,6 +174,10 @@ def create():
                 return result
             result = await run_in_threadpool(run, path, data, target if path == "/worker" else enabled)
             return response(result)
+        except PermissionError:
+            return response({}, 403)
+        except desk.inventory.Unavailable:
+            return response({"error": "Notes temporarily unavailable."}, 503)
         except desk.Conflict as exc:
             return response({"error": str(exc), "busy": isinstance(exc, desk.Busy)}, 409)
         except (ValueError, KeyError, TypeError, RecursionError, OverflowError):

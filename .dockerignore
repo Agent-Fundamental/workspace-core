@@ -3,6 +3,7 @@
 !delivery.py
 !desk.py
 !dispatch.py
+!dot.py
 !gateway.py
 !hub.py
 !inventory.py

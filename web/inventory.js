@@ -165,6 +165,7 @@
         if (current !== version) return;
         const changed = failure || JSON.stringify(items) !== JSON.stringify(result.items);
         items = result.items;
+        if (result.projects) projects = result.projects.map(id => ({id, name: id}));
         failure = '';
         reconcile();
         if (changed) {
@@ -254,7 +255,8 @@
     };
     file.click();
   }
-  function suggest(body = '', source = '', projectId = '', name = '', category = '') {
+  async function suggest(body = '', source = '', projectId = '', name = '', category = '') {
+    if (onlineDesk && !ready) await refresh();
     if (dialog?.open) return;
     dialog = element('dialog');
     dialog.className = 'inventory-dialog';
@@ -294,7 +296,11 @@
     kind.value = category || (source.startsWith('chist') ? 'handoff' : 'note');
     const target = field('select', ['Dự án', 'Project'], '');
     option(target, '', personal);
-    const projectIds = new Set([...projects.map(p => p.id), ...items.map(item => item.project), projectId]);
+    const projectIds = new Set(projects.map(p => p.id));
+    if (!onlineDesk) {
+      for (const item of items) projectIds.add(item.project);
+      projectIds.add(projectId);
+    }
     for (const id of projectIds) if (id) option(target, id, scope(id));
     target.value = projectId;
     const error = element('p');
@@ -311,6 +317,10 @@
     form.onsubmit = async event => {
       event.preventDefault();
       if (form.inert) return;
+      if (target.selectedIndex < 0) {
+        error.textContent = t('Chọn phạm vi ghi chú.', 'Select a note scope.');
+        return;
+      }
       for (const input of [title, content, origin]) {
         if (credential.test(input.value) ||
             /(?:^|[^\w-])[\w-]{43}(?![\w-])|-----BEGIN[\w ]*PRIVATE KEY|(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[\w-]{16,}|\bBearer\s+[\w.+/-]{12,}/i.test(input.value)) {
@@ -346,7 +356,10 @@
     for (const node of document.querySelectorAll('[data-inventory-vi]'))
       node.textContent = t(node.dataset.inventoryVi, node.dataset.inventoryEn);
   }
-  window.inventoryUI = {load, translate, picker, ids, reset, suggest};
+  function selectedTitles() {
+    return ids().map(id => items.find(item => item.id === id).title);
+  }
+  window.inventoryUI = {load, translate, picker, ids, selectedTitles, reset, suggest};
   if (view) {
     new MutationObserver(() => { if (!view.hidden) load(); }).observe(view, {attributes: true, attributeFilter: ['hidden']});
     if (!view.hidden) load();

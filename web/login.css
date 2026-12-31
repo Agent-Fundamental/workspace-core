@@ -5,3 +5,8 @@ form { display:grid; gap:12px; }
 input,button { min-width:0; border:1px solid #b8bdb8; border-radius:15px; padding:14px; font:inherit; }
 button { background:#253d35; color:white; cursor:pointer; }
 [role=alert] { min-height:2em; color:#742623; }
+[hidden] { display: none; }
+#code { font: 1rem/1.5 monospace; overflow-wrap: anywhere; user-select: all; }
+pre { font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+select, textarea { width: 100%; box-sizing: border-box; padding: 10px; font: inherit; border: 1px solid #b8bdb8; border-radius: 12px; }
+summary { cursor: pointer; padding: 10px 0; }

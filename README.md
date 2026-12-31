@@ -21,7 +21,25 @@ Use Python 3.11+ with SQLite FTS5. Run `sh install.sh local` from this directory
 
 Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim reserves the configured duration against `WORKSPACE_DAILY_MINUTES` (default 120, UTC). This is a runtime budget. Usage and dollar amounts are shown only when reported. A missing heartbeat for 90 seconds marks a job lost. Check the machine before retrying. A stop request needs worker acknowledgement. Only selected approved notes are copied at enqueue time. Revoking a note does not retract a queued copy.
 
-Optional experimental CC Hub API bridge: use `hub-api` instead of `hub` only on a trusted dedicated host with a dedicated machine and authorized token. It opens a chat session at cc.khoindq.com and sends the prompt there. Confirm API compatibility and permissions before enabling. The API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
+For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a trusted host only after confirming API compatibility, a private VM and permission to use a separate API token. The bridge opens a session at cc.khoindq.com and sends the prompt there. Its API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
+
+### Railway configuration
+
+The [Railway IaC file](.railway/railway.ts) manages the `workspace-web` service and its 5 GB volume in Singapore. Set secrets and the HTTPS domain in Railway. Before adopting this file for an existing deployment, match the project, service, volume name, size and region to that deployment. Back up the volume first.
+
+From the repository root, install the authoring SDK with `npm install --no-save --no-package-lock --ignore-scripts railway@3.26.0`. Use the Railway CLI to link the intended project and environment.
+
+1. Before deploying a revision that removes `railway.toml`, run `railway config migrate status` in each affected environment. If it lists `workspace-web` as reading Config as Code, including an auto-detected file, run [cutover](https://docs.railway.com/infrastructure-as-code#cutover) with `railway config migrate cutover --service workspace-web`. Check status again and proceed only when the service no longer reads Config as Code. Keep the local snapshot for `railway config migrate undo`. For an auto-detected file, restoring the old configuration also requires setting the file path in the dashboard.
+2. Run `railway config plan` and inspect the changes before `railway config apply`. Stop if the plan would detach, replace or shrink the volume.
+3. Deploy the Dockerfile separately and check `/health`. Confirm the service still mounts the original volume at `/data`.
+
+## Pair a Dot with Personal Web
+
+1. Ask Dot to open your Web origin followed by `/dot` in a separate cloud browser and return the code. Never share owner or worker keys. A code lasts five minutes.
+2. In your own browser, open Work, choose a project under New job, then optionally choose up to three approved notes under Context for this task. Open Connect Dot, enter the code and confirm the scope. Start with scratch and no notes. Only pair a browser you trust.
+3. Ask Dot to refresh. It can use the page or the [WebMCP tools](https://developers.openai.com/blog/webmcp-with-dots) where supported. `list_jobs` shows project activity, worker availability and the account's daily minutes. Other jobs' prompts and outputs stay private. `read_context` returns only the selected notes. There is no automatic history or profile sync.
+4. To enable `propose_job`, opt in when pairing. Each pairing allows eight proposals, one pending at a time. Review the exact prompt, target and minutes in Work before approving or rejecting. Only the displayed prompt goes to the worker. Dot can see that job's output and reported usage. PC jobs can wait offline. Claude requires an online Hub worker. A separate Codex Cloud environment is optional and does not take jobs from this queue.
+5. Use Revoke access in Work to disconnect. One browser can be paired at a time. Pairing and pending proposals expire after 30 minutes or a Web restart. Retirement or expiry of a selected note ends access on the next read. Approved jobs remain in the queue. Stop them separately in Work. Revocation cannot recall data already read.
 
 ## Update a paired PC
 

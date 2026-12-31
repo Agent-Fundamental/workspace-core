@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dot · Workspace</title>
+  <link href="/login.css" rel="stylesheet">
+  <script src="/dot.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>Workspace</h1>
+  <p id="status" role="status">Connecting…</p>
+  <h2 id="code"></h2>
+  <button id="refresh">Refresh</button>
+  <section hidden id="view">
+    <p id="tools"></p>
+    <details><summary>Shared notes</summary><pre id="notes"></pre></details>
+    <details><summary>Project activity</summary><pre id="activity"></pre></details>
+    <pre id="jobs"></pre>
+    <form hidden>
+      <label>Agent <select name="agent"></select></label>
+      <label>Prompt <textarea name="prompt" rows="5" required maxlength="4000"></textarea></label>
+      <label>Minutes <input name="minutes" type="number" min="1" max="60" value="5" required></label>
+      <button>Propose for owner approval</button>
+    </form>
+  </section>
+  <p role="alert"></p>
+</main>
+</body>
+</html>

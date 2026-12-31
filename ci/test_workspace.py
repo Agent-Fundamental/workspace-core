@@ -374,7 +374,8 @@ def test_project_snapshot_and_draft(tmp_path, monkeypatch):
 
 
 def test_hub_bridge(monkeypatch):
-    responses = iter([{"id": "id", "machine_id": "vm"}, {}, {"status": "idle"},
+    session = {"id": "id", "machine_id": "vm"}
+    responses = iter([session, session, {}, dict(session, status="idle"),
                       {"items": [{"kind": "assistant", "text": "Reply"}]}])
     monkeypatch.setattr(worker, "call", lambda *args: next(responses))
     monkeypatch.setattr(worker.time, "sleep", lambda _: None)
@@ -397,3 +398,137 @@ def test_company_profiles(tmp_path, monkeypatch):
     (a / "settings.json").symlink_to(b / "settings.json")
     with pytest.raises(ValueError):
         modes.load("first")
+
+
+def test_bridge_rejects_machine_mismatch(monkeypatch):
+    paths = []
+
+    def fake_call(host, token, path, payload=None):
+        paths.append(path)
+        return {"id": "id", "machine_id": "other"}
+
+    monkeypatch.setattr(worker, "call", fake_call)
+
+    with pytest.raises(ValueError):
+        worker.bridge(
+            config=dict(machine="vm", hub_token="fake", models={}),
+            job=dict(prompt="public"),
+            beat=lambda: False,
+            result={},
+            deadline=time.monotonic() + 5,
+        )
+
+    assert paths == ["/api/sessions"]
+
+
+def test_hub_cancel_before_send(monkeypatch):
+    paths = []
+
+    def fake_call(host, token, path, payload=None):
+        paths.append(path)
+        return {"id": "id", "machine_id": "vm"}
+
+    monkeypatch.setattr(worker, "call", fake_call)
+    config = dict(machine="vm", hub_token="test", models={})
+    deadline = time.monotonic() + 5
+    assert worker.bridge(config, JOB, lambda: True, {}, deadline) == "cancelled"
+    assert not paths
+    stops = iter((False, True))
+    assert worker.bridge(config, JOB, lambda: next(stops), {}, deadline) == "cancelled"
+    expected = ["/api/sessions", "/api/sessions/id", "/api/sessions/id", "/api/sessions/id/interrupt"]
+    assert paths == expected
+    paths.clear()
+    ticks = iter([0, 0, 0, 10])
+    monkeypatch.setattr(worker.time, "monotonic", lambda: next(ticks))
+    assert worker.bridge(config, JOB, lambda: False, {}, 5) == "cancelled"
+    assert paths == expected
+
+
+def test_hub_failed_cleanup_before_send_is_not_a_running_job(monkeypatch):
+    def call(host, key, path, payload=None):
+        assert not path.endswith("/send")
+        if path.endswith("/interrupt"):
+            raise TimeoutError
+        return dict(id="id", machine_id="vm")
+    monkeypatch.setattr(worker, "call", call)
+    stops, result = iter([False, True]), {}
+    status = worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: next(stops),
+                           result, time.monotonic() + 5)
+    assert status == "cancelled" and "No prompt sent" in result["output"]
+
+
+@pytest.mark.parametrize("preflight", [True, False])
+def test_hub_requires_session_identity_on_poll(monkeypatch, preflight):
+    session = {"id": "id", "machine_id": "vm"}
+    responses = iter([session, {"status": "idle"}] if preflight else [session, session, {}, {"status": "idle"}])
+    monkeypatch.setattr(worker, "call", lambda *args: next(responses))
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    result = {}
+    with pytest.raises(ValueError, match="session changed"):
+        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, result, time.monotonic() + 5)
+    assert "https://" not in result["output"]
+
+
+def test_hub_preflight_timeout(monkeypatch):
+    paths, result = [], {}
+    def call(host, token, path, payload=None):
+        paths.append(path)
+        if path == "/api/sessions/id":
+            raise TimeoutError
+        return {"id": "id", "machine_id": "vm"}
+    monkeypatch.setattr(worker, "call", call)
+    with pytest.raises(TimeoutError):
+        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: False, result, time.monotonic() + 5)
+    assert result["output"] == "Unverified CC Hub session id"
+    assert paths == ["/api/sessions", "/api/sessions/id"]
+
+
+def test_hub_rechecks_before_interrupt(monkeypatch):
+    session = {"id": "id", "machine_id": "vm"}
+    responses = iter([session, session, {}, dict(session, machine_id="other")])
+    stops = iter([False, False, True])
+    result = {}
+    monkeypatch.setattr(worker, "call", lambda *args: next(responses))
+    with pytest.raises(ValueError, match="session changed"):
+        worker.bridge(dict(machine="vm", hub_token="test", models={}), JOB, lambda: next(stops), result,
+                      time.monotonic() + 5)
+    assert "https://" not in result["output"]
+
+
+@pytest.mark.parametrize("outcome", ["recovered", "timeout", "running", "background", "finish-lost"])
+def test_hub_stop_timeout(monkeypatch, outcome):
+    session = dict(id="id", machine_id="vm", status="idle")
+    job = dict(JOB, target="hub", agent="claude", lease="test")
+    sent, paths = [], []
+    now = 0
+    def call(host, key, path, payload=None):
+        nonlocal now
+        if path == "/worker":
+            sent.append(payload)
+            if payload["action"] == "finish" and outcome == "finish-lost":
+                raise OSError
+            return {"job": job, "stop": False}
+        paths.append(path)
+        if path.endswith("/send"):
+            now = 121
+        if path.endswith("/id") and now and (outcome == "timeout" or paths.count(path) == 2):
+            raise TimeoutError
+        if path.endswith("/id") and "/api/sessions/id/interrupt" in paths:
+            return dict(session, status="idle" if outcome in ("recovered", "background") else "running",
+                        bg=outcome == "background")
+        return session
+    monkeypatch.setattr(worker, "call", call)
+    monkeypatch.setattr(worker.time, "monotonic", lambda: now)
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    config = dict(role="hub-api", url="https://desk.example.org", key="test",
+                  machine="vm", models={}, hub_token="test")
+    recovered = outcome == "recovered"
+    if recovered:
+        assert worker.once(config)
+    else:
+        with pytest.raises(SystemExit, match="Stop unconfirmed"):
+            worker.once(config)
+    assert sent[-1]["status"] == ("cancelled" if recovered else "failed")
+    assert ("/api/sessions/id/interrupt" in paths) == (outcome != "timeout")
+    assert ("Stop unconfirmed" in sent[-1]["output"]) != recovered
+    assert ("https://cc.khoindq.com/#/s/id" in sent[-1]["output"]) == (outcome != "timeout")

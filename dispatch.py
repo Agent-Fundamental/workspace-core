@@ -106,6 +106,14 @@ def _job(row):
     return job
 
 
+def lookup(db, key):
+    row = db.execute(f"SELECT {PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
+                     "LEFT JOIN dispatch_usage ON job_id=id WHERE id=?", (key,)).fetchone()
+    if not row:
+        raise ValueError("Unknown job")
+    return _job(row)
+
+
 def _create(db, p, enabled, now, inventory_root):
     _fields(p, {"action", "id", "target", "agent", "project", "prompt", "due", "minutes", "notes"})
     key = _id(p)
@@ -146,9 +154,10 @@ def _create(db, p, enabled, now, inventory_root):
         db.execute("INSERT INTO dispatch_notes VALUES (?,?)", (key, fingerprint))
 
 
-def request(db, payload, enabled, *, inventory_root=None):
+def request(db, payload, enabled, *, project=None, inventory_root=None):
     """List, create, or cancel a job and return the current public queue snapshot."""
     _require(isinstance(payload, dict), "Invalid job request.")
+    _require(project is None or _match(project, SLUG), "Invalid project.")
     action = payload.get("action")
     with _transaction(db) as now:
         if action == "create":
@@ -172,7 +181,9 @@ def request(db, payload, enabled, *, inventory_root=None):
                                    online=seen > now - TTL)
         jobs = db.execute(f"SELECT {PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
                           "LEFT JOIN dispatch_usage ON job_id=id "
-                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50")
+                          "WHERE (? IS NULL OR project=?) "
+                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50",
+                          (project, project))
         return dict(jobs=[_job(row) for row in jobs], targets=targets,
                     budget=dict(used=_used(db, now), limit=_limit()))
 

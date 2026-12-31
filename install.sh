@@ -16,15 +16,18 @@ case "${1:-}" in
     "$python" setup_pc.py --add workspace --startup on
     exec "$python" worker.py pc
     ;;
-  hub-start)
-    command -v claude >/dev/null || { echo 'Install and sign in to Claude CLI first.' >&2; exit 1; }
-    if [ ! -f "$HOME/.config/workspace-worker/hub.json" ]; then "$python" setup_keys.py hub; fi
-    exec "$python" worker.py hub
+  hub-start|hub-api-start)
+    role=${1%-start}
+    if [ "$role" = hub ]; then
+      command -v claude >/dev/null || { echo 'Install and sign in to Claude CLI first.' >&2; exit 1; }
+    fi
+    if [ ! -f "$HOME/.config/workspace-worker/$role.json" ]; then "$python" setup_keys.py "$role"; fi
+    exec "$python" worker.py "$role"
     ;;
   pc|hub|hub-api)
     file="$HOME/.config/workspace-worker/$1.json"
     if [ ! -f "$file" ]; then "$python" setup_keys.py "$1"; fi
     exec "$python" worker.py "$1" --once
     ;;
-  *) echo 'Usage: sh install.sh local | keys | pc | pc-update | hub | hub-start | hub-api' >&2; exit 2 ;;
+  *) echo 'Usage: sh install.sh local | keys | pc | pc-update | hub | hub-start | hub-api | hub-api-start' >&2; exit 2 ;;
 esac

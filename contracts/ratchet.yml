@@ -5,3 +5,8 @@ entries:
     status: OPEN
     hold: One web process per private volume.
     why: Sessions and draft concurrency guards are process-local. Revisit before scaling horizontally.
+  - id: 2
+    date: "2026-12-31"
+    status: OPEN
+    hold: Keep the CC Hub API bridge opt-in and experimental.
+    why: Verify session identity, reply and cancellation on a dedicated VM with an authorized token before recommending it.

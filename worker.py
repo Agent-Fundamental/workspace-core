@@ -39,41 +39,83 @@ def call(host, token, path, payload=None):
         conn.close()
 
 
+class StopUnconfirmed(ValueError):
+    pass
+
+
 def bridge(config, job, beat, result, deadline):
     machine = config["machine"]
     if not re.fullmatch(r"[\w-]{1,128}", machine, re.ASCII):
         raise ValueError("Invalid machine")
+    def stopped():
+        return time.monotonic() >= deadline or beat() or time.monotonic() >= deadline
+    if stopped():
+        return "cancelled"
     def hub(path, payload=None):
         return call("cc.khoindq.com", config["hub_token"], "/api/sessions" + path, payload)
     session = hub("", dict(machine_id=machine, chat=True, mode="normal", effort="",
                            model=config["models"].get("claude", "")))
     sid = session["id"]
-    if not re.fullmatch("[a-zA-Z0-9_]{1,128}", sid) or str(session.get("machine_id")) != machine:
+    if not isinstance(sid, str) or not re.fullmatch("[a-zA-Z0-9_]{1,128}", sid) or str(session.get("machine_id", "")) != machine:
         raise ValueError("Unrecognized CC Hub session")
     path = "/" + sid
+    interrupt = True
+    sent = False
+    def verified_state(retry=False):
+        nonlocal interrupt
+        previous = result.get("output", "")
+        result["output"] = "Unverified CC Hub session " + sid
+        try:
+            state = hub(path)
+        except (OSError, HTTPException):
+            if not retry:
+                raise
+            state = hub(path)
+        if str(state.get("machine_id", "")) != machine or state.get("id") != sid:
+            interrupt = False
+            if sent:
+                raise StopUnconfirmed("CC Hub session changed")
+            raise ValueError("CC Hub session changed")
+        result["output"] = previous
+        return state
+    verified_state()
     result["output"] = link = "https://cc.khoindq.com/#/s/" + sid + "\n"
-    if beat():
-        return "cancelled"
-    finished = False
     try:
+        if stopped():
+            return "cancelled"
+        sent = True
         hub(path + "/send", dict(text=job["prompt"], file_ids=[], queue=False, voice=False))
         while time.monotonic() < deadline:
-            if beat():
+            if stopped():
                 return "cancelled"
             time.sleep(3)
-            state = hub(path)
+            if time.monotonic() >= deadline:
+                return "cancelled"
+            state = verified_state()
             messages = hub(path + "/items")["items"]
-            replies = [m["text"] for m in messages if m["kind"] == "assistant"]
+            replies = [m["text"] for m in messages if m["kind"] == "assistant" and isinstance(m.get("text"), str)]
             result["output"] = link + runner.clean("\n".join(replies))[-11600:]
             if state["status"] in ("ended", "error") or any(m["kind"] == "error" for m in messages):
                 return "failed"
             if state["status"] == "idle" and replies and not state.get("bg"):
-                finished = True
+                interrupt = False
                 return "done"
         return "cancelled"
     finally:
-        if not finished:
-            hub(path + "/interrupt", {})
+        if interrupt:
+            try:
+                verified_state(retry=True)
+                hub(path + "/interrupt", {})
+                if sent:
+                    state = verified_state(retry=True)
+                    if state.get("status") not in ("idle", "ended", "error") or state.get("bg"):
+                        raise StopUnconfirmed("CC Hub session still active")
+            except StopUnconfirmed:
+                raise
+            except Exception as exc:
+                if sent:
+                    raise StopUnconfirmed("Cannot confirm CC Hub stop") from exc
+                result["output"] += "\nNo prompt sent. Check the empty session in CC Hub."
 
 
 def receive(raw, result):
@@ -230,17 +272,25 @@ def once(config):
     def beat():
         return send(action="beat", **{k: v for k, v in result.items() if k != "usage"})["stop"] is not False
     deadline = time.monotonic() + 60 * job["minutes"]
+    halt = False
     try:
         status = (bridge if role == "hub-api" else execute)(config, job, beat, result, deadline)
+    except StopUnconfirmed:
+        result["output"] += "\nStop unconfirmed. Check the session in CC Hub."
+        status, halt = "failed", True
     except Exception:
         status = "failed"
-    if time.monotonic() >= deadline:
+    if time.monotonic() >= deadline and not (role == "hub-api" and status == "failed"):
         status = "cancelled"
     if not result["output"] and status == "failed":
         result["output"] = "Check worker login, model and project configuration."
     if job.get("usage_version") != 1:
         result.pop("usage", None)
-    send(action="finish", status=status, **result)
+    try:
+        send(action="finish", status=status, **result)
+    finally:
+        if halt:
+            raise SystemExit("Stop unconfirmed. Check the CC Hub session before restarting the bridge.") from None
     print(job["id"], status, flush=True)
     return True
 
@@ -258,6 +308,9 @@ def main():
     setup_keys.origin(config["url"])
     if config["role"] != args.role or not re.fullmatch("[a-zA-Z0-9_-]{43}", config["key"]):
         raise SystemExit("Invalid configuration.")
+    if args.role == "hub-api" and (not re.fullmatch(r"[\w-]{1,128}", config.get("machine", ""), re.ASCII)
+                                   or not config.get("hub_token") or config["hub_token"] == config["key"]):
+        raise SystemExit("Set a dedicated machine ID and a separate CC Hub API token before claiming jobs.")
     lock = (setup_keys.HOME / (args.role.split("-")[0] + ".lock")).open("a")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

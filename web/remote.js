@@ -3,7 +3,9 @@
 (() => {
   let root, form, target, agent, project, prompt, minutes, due, submit, list, empty, budget, feedback, connection;
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
+  let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   const cards = new Map();
+  const noteProjects = new Set();
   const labels = [];
   const states = {
     queued: ['Đang chờ', 'Queued'], running: ['Đang chạy', 'Running'],
@@ -33,11 +35,91 @@
     return node(tag, wrap);
   }
 
+  function mountDot() {
+    dotPanel = node('details', root, 'rq-dot');
+    label(node('summary', dotPanel), 'Kết nối Dot', 'Connect Dot');
+    dotStatus = node('p', dotPanel, 'rq-message');
+    dotStatus.setAttribute('role', 'status');
+    pairing = node('form', dotPanel, 'rq-panel');
+    label(node('small', pairing), 'Bảo Dot mở địa chỉ sau trong trình duyệt cloud.', 'Ask Dot to open this URL in its cloud browser.');
+    node('code', pairing).textContent = location.origin + '/dot';
+    code = field(pairing, 'input', 'Mã từ Dot', 'Code from Dot');
+    Object.assign(code, {required: true, maxLength: 48, pattern: '[a-fA-F0-9]{48}', autocomplete: 'off'});
+    label(node('small', pairing), 'Chọn dự án và ghi chú bên dưới. Dot đọc được ghi chú, trạng thái và mức dùng trong 30 phút.',
+      'Select a project and notes below. Dot can read those notes, activity and usage for 30 minutes.');
+    const check = node('label', pairing, 'rq-permission');
+    allow = node('input', check);
+    allow.type = 'checkbox';
+    label(node('span', check), 'Cho phép đề xuất việc, duyệt từng lần', 'Allow proposals with individual approval');
+    label(node('button', pairing, 'rq-submit'), 'Ghép đôi', 'Pair');
+    pairing.onsubmit = event => {
+      event.preventDefault();
+      const notes = window.inventoryUI.ids();
+      const names = window.inventoryUI.selectedTitles().join(', ') || t('Không có ghi chú', 'No notes');
+      const scope = allow.checked ? t('Cho đề xuất việc', 'Allow proposals') : t('Chỉ đọc', 'Read only');
+      if (!project.value || !confirm([project.value, names, scope, '30 min'].join('\n'))) return;
+      dotRequest({action:'link', code:code.value.toLowerCase(), project:project.value, notes, proposals:allow.checked});
+    };
+    access = node('div', dotPanel);
+    access.hidden = true;
+    review = node('div', access);
+    const revoke = label(node('button', access, 'rq-link'), 'Ngắt kết nối', 'Revoke access');
+    revoke.onclick = () => dotRequest({action:'revoke', id:access.dataset.id});
+    dotPanel.ontoggle = () => { if (dotPanel.open) dotRequest(); };
+  }
+
+  async function dotRequest(payload = {action:'read'}) {
+    if (dotBusy && payload.action !== 'revoke') return;
+    const check = ++dotGeneration;
+    dotBusy = payload.action !== 'read';
+    try {
+      const state = await api('/api/dot', payload);
+      if (check !== dotGeneration) return;
+      if (payload.action === 'approve') schedule(0);
+      if (payload.action === 'link') {
+        pairing.reset();
+        window.inventoryUI.reset();
+      }
+      pairing.hidden = !!state.id;
+      access.hidden = !state.id;
+      access.dataset.id = state.id || '';
+      dotStatus.textContent = state.id ? state.project + ' · ' + (state.proposals
+        ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only')) +
+        ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleTimeString() : '';
+      const job = state.jobs?.find(j => j.status === 'pending');
+      const route = state.routes?.[job?.agent];
+      const key = [job?.id, document.documentElement.lang, route?.online].join(':');
+      if (key === lastReview) return;
+      lastReview = key;
+      review.replaceChildren();
+      if (!job) return;
+      dotPanel.open = true;
+      const card = node('article', review, 'rq-card');
+      node('span', card, 'rq-top').textContent = [machines[job.target], agents[job.agent], job.project,
+        job.minutes + ' min'].join(' / ');
+      node('pre', card).textContent = job.prompt;
+      node('p', card).textContent = t('Kết quả sẽ được chia sẻ với Dot.', 'Dot will see the result.');
+      const run = node('button', card, 'rq-submit');
+      run.textContent = t('Duyệt và gửi', 'Approve and send');
+      run.disabled = !route || (job.target === 'hub' && !route.online);
+      if (run.disabled) node('p', card).textContent = t('Đích chưa sẵn sàng.', 'Destination unavailable.');
+      run.onclick = () => dotRequest({action:'approve', id:job.id});
+      const reject = node('button', card, 'rq-stop');
+      reject.textContent = t('Từ chối', 'Reject');
+      reject.onclick = () => dotRequest({action:'reject', id:job.id});
+    } catch (error) {
+      if (check === dotGeneration) dotStatus.textContent = error.message;
+    } finally {
+      if (check === dotGeneration) dotBusy = false;
+    }
+  }
+
   function mount() {
     root = document.getElementById('remote-view');
     const header = node('header', root, 'rq-header');
     label(node('h1', header), 'Hàng đợi', 'Job queue');
     budget = node('p', header, 'rq-budget');
+    mountDot();
     form = node('form', root, 'rq-panel');
     label(node('h2', form), 'Tác vụ mới', 'New job');
     const fields = node('div', form, 'rq-fields');
@@ -104,22 +186,31 @@
     }) : []);
     const machine = targets?.[target.value];
     options(agent, (machine?.agents || []).map(id => [id, agents[id]]));
-    options(project, (machine?.projects || []).map(id => [id, id]), 'scratch');
-    const selection = JSON.stringify([target.value, project.value, machine?.projects]);
-    if (machine && form.dataset.selection !== selection) {
+    const machinesForDot = Object.values(targets || {});
+    const projects = targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : [];
+    options(project, projects.map(id => [id, id]), 'scratch');
+    const available = machine?.projects.includes(project.value);
+    allow.disabled = !machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
+    if (allow.disabled) allow.checked = false;
+    noteProjects.clear();
+    noteProjects.add('scratch');
+    for (const m of machinesForDot) if (m.enabled) for (const id of m.projects) noteProjects.add(id);
+    const selection = JSON.stringify([target.value, project.value, [...noteProjects]]);
+    if (targets && form.dataset.selection !== selection) {
       form.dataset.selection = selection;
       window.inventoryUI.reset();
-      window.inventoryUI.picker(project.value, machine.projects.map(id => ({id, name:id})));
+      window.inventoryUI.picker(project.value, [...noteProjects].map(id => ({id, name:id})));
     }
     for (const el of [target, agent, project]) el.disabled = writing || !el.value;
     for (const el of [prompt, due, minutes]) el.disabled = writing;
-    submit.disabled = writing || !machine?.enabled || !agent.value || !project.value;
+    submit.disabled = writing || !machine?.enabled || !agent.value || !available;
     budget.textContent = snapshot ?
       t('Phút đã giữ chỗ hôm nay (UTC)', 'Minutes reserved today (UTC)') + ' · ' +
       snapshot.budget.used + ' / ' + snapshot.budget.limit : '';
     feedback.textContent = notice ? t(...notice.message) + (notice.detail || '') :
       targets && !target.value ? t('Chưa bật thiết bị nào.', 'No targets enabled.') :
-      machine && (!agent.value || !project.value) ? t('Thiếu trợ lý hoặc dự án.', 'No agent or project available.') : '';
+      machine && !available ? t('Dự án không có trên thiết bị này.', 'Project unavailable on this target.') :
+      machine && !agent.value ? t('Thiếu trợ lý.', 'No agent available.') : '';
   }
 
   function makeCard(id) {
@@ -187,7 +278,7 @@
       }
       parts.push(t('Chi phí', 'Cost') + ': ' + (job.usd == null ? unknown : cost.format(job.usd)));
       row.usage.textContent = parts.join(' · ');
-      row.keep.hidden = job.status !== 'done' || !job.output.trim();
+      row.keep.hidden = job.status !== 'done' || !job.output.trim() || !noteProjects.has(job.project);
       row.keep.textContent = t('Đề xuất ghi chú', 'Propose note');
       row.keep.onclick = () => window.inventoryUI.suggest(job.output, 'Job ' + job.id, job.project);
       row.stop.hidden = !['queued', 'running'].includes(job.status);
@@ -241,6 +332,7 @@
       snapshot = data;
       connection.textContent = '';
       render();
+      dotRequest();
       schedule(data.jobs.some(job => ['queued', 'running', 'stopping'].includes(job.status)) ? 3000 : 10000);
     } catch (error) {
       if (request !== generation) return;

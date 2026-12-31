@@ -26,6 +26,10 @@ _NEXT = {
 }
 
 
+class Unavailable(ValueError):
+    pass
+
+
 def _require(condition):
     if not condition:
         raise ValueError(_INVALID)
@@ -144,8 +148,10 @@ def _errors():
         raise ValueError(_INVALID) from None
     except (TypeError, KeyError, RecursionError):
         raise ValueError(_INVALID) from None
+    except FileNotFoundError:
+        raise ValueError(_INVALID) from None
     except (OSError, sqlite3.Error):
-        raise ValueError(_UNAVAILABLE) from None
+        raise Unavailable(_UNAVAILABLE) from None
 
 
 def request(root: Path, db: sqlite3.Connection, payload: dict, projects: set[str]):
@@ -198,4 +204,6 @@ def context(root: Path, ids: list[str], project: str) -> str:
                      and item["project"] in ("", project)
                      for item in items))
         _require(sum(len(item["body"]) for item in items) <= 4000)
-        return "\n\n".join(f'{item["title"]}\n{item["body"]}' for item in items)
+        text = "\n\n".join(f'{item["title"]}\n{item["body"]}' for item in items)
+        _require(not delivery.KEY_TEXT.search(text))
+        return text
