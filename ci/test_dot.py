@@ -57,7 +57,7 @@ def test_registration_recovers_after_partial_failure():
           if (calls.length === 2) throw Error('temporary');
         }};
         await page.register(true);
-        await page.register(true);
+        assert.equal(calls.length, 4);
         await page.register(true);
         assert.deepEqual(calls, ['list_jobs', 'read_context', 'read_context', 'propose_job']);
         assert.equal(previous.aborted, true);
@@ -100,18 +100,31 @@ def test_paired_reload_retries_first_read():
       const paths = [], tools = [];
       const el = {elements:{agent:{replaceChildren() {}}}, removeAttribute() {}};
       const document = {getElementById: () => el, querySelector: () => ({})};
-      let ready;
-      const toolManager = {registerTool({name}) { tools.push(name); }, waitForToolsUntil(promise) { ready = promise; }};
-      const page = {document, toolManager, navigator:{}, AbortController, clearTimeout, setTimeout() {},
+      let ready, propose;
+      const toolManager = {
+        registerTool({name, execute}) {
+          tools.push(name);
+          if (name === 'propose_job') propose = execute;
+        },
+        waitForToolsUntil(promise) { ready = promise; }
+      };
+      const page = {document, toolManager, navigator:{}, AbortController, AbortSignal, clearTimeout, setTimeout() {},
         fetch: async path => {
           paths.push(path);
           if (paths.length === 2) return {status:503};
-          return {ok:true, json:async () => path === '/dot/start' ? {} : {routes:{}, jobs:[], budget:{}, proposals:false}};
+          return {ok:true, json:async () => path === '/dot/start' ? {} : {routes:{}, jobs:[], budget:{}, proposals:true}};
         }};
       page.window = page;
       require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
       let settled = false;
-      ready.then(() => { settled = true; assert.deepEqual(tools, ['list_jobs', 'read_context']); });
+      ready.then(async () => {
+        assert.deepEqual(tools, ['list_jobs', 'read_context', 'propose_job']);
+        const controller = new AbortController();
+        const queued = propose({agent:'codex', prompt:'cancel', minutes:1}, {signal:controller.signal});
+        controller.abort();
+        await assert.rejects(queued, {name:'AbortError'});
+        settled = true;
+      });
       setImmediate(() => {
         assert.ok(settled);
         assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']);

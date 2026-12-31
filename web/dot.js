@@ -31,21 +31,21 @@ function clear() {
   form.reset();
 }
 
-async function listJobs() {
-  const {project, routes, activity, jobs, budget, remaining, until} = await update();
+async function listJobs(args, signal) {
+  const {project, routes, activity, jobs, budget, remaining, until} = await update(undefined, signal);
   return {project, routes, activity, jobs, budget, remaining, until};
 }
 
-async function readContext() {
-  return {context: (await update()).context};
+async function readContext(args, signal) {
+  return {context: (await update(undefined, signal)).context};
 }
 
-async function propose({agent, prompt, minutes}) {
-  const state = await update({action: 'propose', agent, prompt, minutes});
+async function propose({agent, prompt, minutes}, signal) {
+  const state = await update({action: 'propose', agent, prompt, minutes}, signal);
   return state.jobs.find(job => job.status === 'pending');
 }
 
-async function register(proposals) {
+async function register(proposals, retry = true) {
   const manager = currentToolManager();
   if (manager !== registration?.manager || proposals !== registration?.proposals) {
     unregisterTools();
@@ -66,14 +66,15 @@ async function register(proposals) {
     const {controller, names} = registration;
     if (names.has(name)) return;
     const inputSchema = {type: 'object', properties, required: Object.keys(properties), additionalProperties: false};
-    const execute = async args => {
-      if (controller.signal.aborted) throw Error('Refresh the page tools.');
-      const value = await run(args);
+    const {signal} = controller;
+    const execute = async (args, options) => {
+      const invocation = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
+      const value = await run(args, invocation);
+      invocation.throwIfAborted();
       if (!active) throw Error('Pair the browser first.');
       if (manager === document.modelContext || manager === window.toolManager) return value;
       return {content: [{type: 'text', text: JSON.stringify(value)}]};
     };
-    const {signal} = controller;
     if (manager === window.toolManager) {
       const naturalLanguageProperties = {description, inputSchema, outputSchema: {type: 'object'}};
       await manager.registerTool({name, naturalLanguageProperties, execute, signal});
@@ -97,21 +98,23 @@ async function register(proposals) {
     }
     byId('tools').textContent = manager ? 'WebMCP ready' : 'Use the page controls.';
   } catch {
+    if (retry) return register(proposals, false);
     byId('tools').textContent = 'Use the page controls.';
   }
 }
 
-function update(payload = {action: 'read'}, start = false) {
-  const next = queue.then(() => request(payload, start));
+function update(payload = {action: 'read'}, signal, start = false) {
+  const next = queue.then(() => request(payload, signal, start));
   queue = next.catch(() => {});
   return next;
 }
 
-async function request(payload, start) {
+async function request(payload, signal, start) {
+  signal?.throwIfAborted();
   clearTimeout(timer);
   try {
     const reply = await fetch(start ? '/dot/start' : '/dot/api', {
-      method: 'POST', cache: 'no-store', redirect: 'error',
+      method: 'POST', cache: 'no-store', redirect: 'error', signal,
       headers: {'Content-Type': 'application/json', 'X-Desk': '1'},
       body: JSON.stringify(payload)
     });
@@ -190,7 +193,7 @@ toolForms.list_jobs.onsubmit = event => {
   else if (!event.agentInvoked) location.reload();
 };
 async function initialize() {
-  if (await update({}, true)) return;
+  if (await update({}, undefined, true)) return;
   try {
     await update();
   } catch (e) {
