@@ -107,13 +107,41 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     db.close()
 
 
+def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
+    access = dot.Access()
+    db = sqlite3.connect(":memory:")
+    token, pairing = access.start(None)
+    for _ in range(130):
+        access.start(None)
+    assert access.start(token) == (token, pairing)
+    assert not access.used
+    link = dict(action="link", project="scratch", notes=[], proposals=False, **pairing)
+    def request(data, guest=None):
+        return access.request(db, tmp_path, {"pc"}, data, guest)
+    with pytest.raises(ValueError):
+        request(dict(link, code=pairing["code"][:24] + "0" * 24))
+    first = request(link)
+    with pytest.raises(PermissionError):
+        request({"action": "read"}, pairing["code"])
+    request(dict(action="revoke", id=first["id"]))
+    with pytest.raises(ValueError):
+        request(link)
+    token, pairing = access.start(token)
+    second = request(dict(link, **pairing))
+    with pytest.raises(ValueError):
+        request(dict(action="revoke", id=first["id"]))
+    assert request({"action":"read"})["id"] == second["id"]
+    db.close()
+
+
 def test_expiry_and_offline(tmp_path, monkeypatch):
     db = sqlite3.connect(":memory:")
     access = dot.Access()
     token, pairing = access.start(None)
     def request(action, guest=None, **data):
         return access.request(db, tmp_path, {"pc", "hub"}, dict(action=action, **data), guest)
-    access.codes[token] = pairing["code"], 0
+    now = dot.time.monotonic()
+    monkeypatch.setattr(dot.time, "monotonic", lambda: now + 301)
     with pytest.raises(ValueError):
         request("link", project="scratch", notes=[], proposals=True, **pairing)
     token, pairing = access.start(token)

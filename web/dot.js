@@ -3,8 +3,8 @@
 const byId = id => document.getElementById(id);
 const form = document.querySelector('form');
 const error = document.querySelector('[role=alert]');
-const manager = window.toolManager?.registerTool ? window.toolManager : navigator.modelContext;
-let timer, active = false, registered = false, busy = false;
+const manager = [document.modelContext, window.toolManager, navigator.modelContext].find(m => m?.registerTool);
+let timer, active = false, registered = false, queue = Promise.resolve();
 
 function clear() {
   active = false;
@@ -21,7 +21,8 @@ async function register(proposals) {
     const execute = async args => {
       const value = await run(args);
       if (!active) throw Error('Pair the browser first.');
-      return manager === window.toolManager ? value : {content: [{type: 'text', text: JSON.stringify(value)}]};
+      if (manager === document.modelContext || manager === window.toolManager) return value;
+      return {content: [{type: 'text', text: JSON.stringify(value)}]};
     };
     return manager === window.toolManager
       ? manager.registerTool({name, naturalLanguageProperties: {description, inputSchema}, execute})
@@ -51,9 +52,13 @@ async function register(proposals) {
   }
 }
 
-async function update(payload = {action: 'read'}, start = false) {
-  if (busy) throw Error('Try again after refresh.');
-  busy = true;
+function update(payload = {action: 'read'}, start = false) {
+  const next = queue.then(() => request(payload, start));
+  queue = next.catch(() => {});
+  return next;
+}
+
+async function request(payload, start) {
   clearTimeout(timer);
   try {
     const reply = await fetch(start ? '/dot/start' : '/dot/api', {
@@ -62,6 +67,7 @@ async function update(payload = {action: 'read'}, start = false) {
       body: JSON.stringify(payload)
     });
     if (!reply.ok) {
+      if (reply.status >= 500 || reply.status === 429) throw Error('Temporarily unavailable. Try again shortly.');
       if (reply.status === 400 && payload.action === 'propose') {
         throw Error('Proposal declined. Check the agent, minutes and pending requests.');
       }
@@ -70,6 +76,7 @@ async function update(payload = {action: 'read'}, start = false) {
       throw Error('Check pairing and connection.');
     }
     const data = await reply.json();
+    error.textContent = '';
     if (start && !data.code) return;
     if (data.code) {
       byId('status').textContent = 'Enter this code in Work > Dot within 5 minutes. Never enter an owner key here.';
@@ -95,13 +102,12 @@ async function update(payload = {action: 'read'}, start = false) {
     await register(data.proposals);
     return data;
   } finally {
-    busy = false;
     timer = setTimeout(refresh, active ? 10000 : 4000);
   }
 }
 
 function refresh() {
-  if (!busy && (active || byId('code').textContent)) update().catch(showError);
+  if (active || byId('code').textContent) update().catch(showError);
 }
 
 function showError(e) {
@@ -118,8 +124,6 @@ form.onsubmit = async event => {
   } catch (e) { showError(e); }
 };
 byId('refresh').onclick = () => {
-  if (busy) return;
-  error.textContent = '';
   if (active || byId('code').textContent) refresh();
   else location.reload();
 };

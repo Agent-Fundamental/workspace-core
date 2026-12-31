@@ -1,4 +1,6 @@
 """Short-lived, owner-paired access to one personal project."""
+import hmac
+import re
 import secrets
 import threading
 import time
@@ -20,13 +22,26 @@ def routes(snapshot, project):
 class Access:
     def __init__(self):
         self.lock = threading.Lock()
-        self.codes = {}
+        self.key = secrets.token_bytes(32)
+        self.used = {}
         self.active = None
 
     def expire(self, now):
-        self.codes = {token: entry for token, entry in self.codes.items() if entry[1] > now}
+        self.used = {code: expiry for code, expiry in self.used.items() if expiry > now}
         if self.active and self.active["expires"] <= now:
             self.active = None
+
+    def signed(self, value):
+        return value + hmac.digest(self.key, value.encode("ascii"), "sha256").hex()[:24]
+
+    def valid(self, code, now):
+        return (isinstance(code, str) and re.fullmatch("[0-9a-f]{48}", code)
+                and code not in self.used and int(code[:8], 16) > now
+                and secrets.compare_digest(self.signed(code[:24]), code))
+
+    def pending(self, token, now):
+        return (token and re.fullmatch("[0-9a-f]{72}", token) and self.valid(token[:48], now)
+                and secrets.compare_digest(self.signed(token[:48]), token))
 
     def start(self, token):
         with self.lock:
@@ -34,12 +49,10 @@ class Access:
             self.expire(now)
             if self.active and token == self.active["token"]:
                 return token, {}
-            if token not in self.codes:
-                if len(self.codes) >= 128:
-                    raise ValueError("Too many pairing requests")
-                token = secrets.token_urlsafe(32)
-                self.codes[token] = secrets.token_hex(8), now + 300
-            return token, {"code": self.codes[token][0]}
+            if not self.pending(token, now):
+                code = self.signed(f"{int(now) + 300:08x}" + secrets.token_hex(8))
+                token = self.signed(code)
+            return token, {"code": token[:48]}
 
     def request(self, db, root, enabled, data, guest=None):
         with self.lock:
@@ -47,14 +60,15 @@ class Access:
             self.expire(now)
             action = data["action"]
             if guest is not None:
-                if guest in self.codes and action == "read":
-                    return {"code": self.codes[guest][0]}
+                if action == "read" and self.pending(guest, now):
+                    return {"code": guest[:48]}
                 if not self.active or guest != self.active["token"] or action not in ("read", "propose"):
                     raise PermissionError
             elif action == "revoke":
                 dispatch._fields(data, {"action", "id"})
-                if self.active and data["id"] == self.active["id"]:
-                    self.active = None
+                if self.active and data["id"] != self.active["id"]:
+                    raise ValueError("Pairing changed")
+                self.active = None
                 return {}
             elif action not in ("link", "read", "approve", "reject"):
                 raise ValueError("Unsupported action")
@@ -65,12 +79,11 @@ class Access:
             if action == "link":
                 dispatch._fields(data, {"action", "code", "project", "notes", "proposals"})
                 code, project, notes = data["code"], data["project"], data["notes"]
-                token = next((k for k, pair in self.codes.items() if pair[0] == code), None)
-                if self.active or not token or not routes(snapshot, project) or type(data["proposals"]) is not bool:
+                if self.active or not self.valid(code, now) or not routes(snapshot, project) or type(data["proposals"]) is not bool:
                     raise ValueError("Invalid pairing")
                 inventory.context(root, notes, project)
-                del self.codes[token]
-                self.active = dict(token=token, id=secrets.token_hex(16), project=project, notes=notes,
+                self.used[code] = int(code[:8], 16)
+                self.active = dict(token=self.signed(code), id=secrets.token_hex(16), project=project, notes=notes,
                                    expires=now + 1800, proposals=data["proposals"], requests={})
             session = self.active
             if not session:

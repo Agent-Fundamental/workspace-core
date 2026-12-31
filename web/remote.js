@@ -43,7 +43,7 @@
     label(node('small', pairing), 'Bảo Dot mở địa chỉ sau trong trình duyệt cloud.', 'Ask Dot to open this URL in its cloud browser.');
     node('code', pairing).textContent = location.origin + '/dot';
     code = field(pairing, 'input', 'Mã từ Dot', 'Code from Dot');
-    Object.assign(code, {required: true, maxLength: 16, pattern: '[a-fA-F0-9]{16}', autocomplete: 'off'});
+    Object.assign(code, {required: true, maxLength: 48, pattern: '[a-fA-F0-9]{48}', autocomplete: 'off'});
     label(node('small', pairing), 'Chọn dự án và ghi chú bên dưới. Dot đọc được ghi chú, trạng thái và mức dùng trong 30 phút.',
       'Select a project and notes below. Dot can read those notes, activity and usage for 30 minutes.');
     const check = node('label', pairing, 'rq-permission');
@@ -68,7 +68,7 @@
   }
 
   async function dotRequest(payload = {action:'read'}) {
-    if (dotBusy) return;
+    if (dotBusy && payload.action !== 'revoke') return;
     const check = ++dotGeneration;
     dotBusy = payload.action !== 'read';
     try {
