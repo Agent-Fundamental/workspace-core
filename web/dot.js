@@ -4,13 +4,17 @@ const byId = id => document.getElementById(id);
 const form = byId('proposal');
 const error = document.querySelector('[role=alert]');
 const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-form'), propose_job: form};
-const registration = new AbortController();
-const registered = new Set();
+let registration;
 let timer, active = false, queue = Promise.resolve();
+
+function toolManager() {
+  return [document.modelContext, window.toolManager, navigator.modelContext]
+    .find(m => typeof m?.registerTool === 'function');
+}
 
 function clear() {
   active = false;
-  registration.abort();
+  registration?.controller.abort();
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
   byId('view').hidden = true;
   for (const id of ['notes', 'jobs', 'activity', 'code']) byId(id).textContent = '';
@@ -32,8 +36,11 @@ async function propose({agent, prompt, minutes}) {
 }
 
 async function register(proposals) {
-  const manager = [document.modelContext, window.toolManager, navigator.modelContext]
-    .find(m => typeof m?.registerTool === 'function');
+  const manager = toolManager();
+  if (manager !== registration?.manager) {
+    registration?.controller.abort();
+    registration = manager && {manager, controller: new AbortController(), names: new Set()};
+  }
   toolForms.read_context.hidden = !!manager;
   const add = async (name, description, properties, run) => {
     const el = toolForms[name];
@@ -45,9 +52,11 @@ async function register(proposals) {
       return;
     }
     el.removeAttribute('toolname');
-    if (registered.has(name)) return;
+    const {controller, names} = registration;
+    if (names.has(name)) return;
     const inputSchema = {type: 'object', properties, required: Object.keys(properties), additionalProperties: false};
     const execute = async args => {
+      if (controller.signal.aborted) throw Error('Refresh the page tools.');
       const value = await run(args);
       if (!active) throw Error('Pair the browser first.');
       if (manager === document.modelContext || manager === window.toolManager) return value;
@@ -57,8 +66,8 @@ async function register(proposals) {
     await manager.registerTool(manager === window.toolManager
       ? {name, naturalLanguageProperties: spec, execute}
       : {name, ...spec, annotations: {readOnlyHint: name !== 'propose_job'}, execute},
-      {signal: registration.signal});
-    registered.add(name);
+      {signal: controller.signal});
+    names.add(name);
   };
   try {
     await add('list_jobs', 'Read project status, routes and budget. Only your proposals include prompts and results.',
@@ -166,4 +175,4 @@ toolForms.list_jobs.onsubmit = event => {
   else if (!event.agentInvoked) location.reload();
 };
 const initial = update({}, true).then(data => data || update()).catch(showError);
-document.modelContext?.waitForToolsUntil?.(initial);
+toolManager()?.waitForToolsUntil?.(initial);

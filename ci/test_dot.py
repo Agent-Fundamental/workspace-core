@@ -38,6 +38,14 @@ def test_registration_recovers_after_partial_failure():
         assert.equal(el('proposal').toolname, undefined);
         await page.register(true);
         assert.equal(el('proposal').toolname, 'propose_job');
+        const legacy = [];
+        let previous;
+        page.window.toolManager = {registerTool: async ({name}, options) => {
+          previous = options.signal;
+          legacy.push(name);
+        }};
+        await page.register(true);
+        assert.deepEqual(legacy, ['list_jobs', 'read_context', 'propose_job']);
         let signal;
         document.modelContext = {registerTool: async ({name, annotations}, options) => {
           signal = options.signal;
@@ -49,6 +57,7 @@ def test_registration_recovers_after_partial_failure():
         await page.register(true);
         await page.register(true);
         assert.deepEqual(calls, ['list_jobs', 'read_context', 'read_context', 'propose_job']);
+        assert.equal(previous.aborted, true);
         assert.equal(el('tools').textContent, 'WebMCP ready');
         assert.equal(el('refresh-form').toolname, undefined);
         assert.equal(el('proposal').toolname, undefined);
@@ -64,13 +73,16 @@ def test_paired_reload_retries_first_read():
       const assert = require('node:assert/strict');
       const paths = [], calls = [];
       const document = {getElementById: () => ({}), querySelector: () => ({})};
-      const page = {document, window:{}, navigator:{}, AbortController, clearTimeout, setTimeout: fn => calls.push(fn),
+      let ready;
+      const toolManager = {registerTool() {}, waitForToolsUntil(promise) { ready = promise; }};
+      const page = {document, window:{toolManager}, navigator:{}, AbortController, clearTimeout, setTimeout: fn => calls.push(fn),
         fetch: async path => {
           paths.push(path);
           return paths.length === 1 ? {ok:true, json:async () => ({})} : {status:503};
         }};
       require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
-      setImmediate(() => {
+      assert.equal(typeof ready.then, 'function');
+      ready.then(() => {
         calls.at(-1)();
         setImmediate(() => assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']));
       });
