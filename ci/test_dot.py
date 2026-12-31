@@ -150,6 +150,12 @@ def test_paired_reload_retries_first_read():
         page.toolManager = toolManager;
         resume({ok:true, json:async () => state});
         await reading;
+        const late = new AbortController();
+        page.fetch = async () => ({ok:true, json:async () => {
+          late.abort();
+          return {...state, jobs:[{status:'pending'}]};
+        }});
+        await assert.rejects(propose({agent:'codex', prompt:'late', minutes:1}, {signal:late.signal}), {name:'AbortError'});
         page.fetch = async (url, options) => {
           assert.equal(JSON.parse(options.body).action, 'propose');
           document.modelContext = {registerTool() {}};

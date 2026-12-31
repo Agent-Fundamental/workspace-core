@@ -71,6 +71,7 @@ async function register(proposals, retry = true) {
     const execute = async (args, options) => {
       const invocation = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
       const value = await run(args, invocation);
+      options?.signal?.throwIfAborted();
       if (!active) throw Error('Pair the browser first.');
       return legacy ? {content: [{type: 'text', text: JSON.stringify(value)}]} : value;
     };
