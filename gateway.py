@@ -93,6 +93,14 @@ def create():
         access = dot.Access(db, json.dumps([origin, keys], sort_keys=True))
     sessions = {}
 
+    def ready():
+        try:
+            with closing(desk.connect()) as db:
+                access.stored(db)
+            return True
+        except (dot.Replaced, sqlite3.Error):
+            return False
+
     def start_guest(token):
         with closing(desk.connect()) as db:
             return access.start(token, db)
@@ -104,7 +112,8 @@ def create():
     async def route(req):
         path = req.url.path
         if path == "/health" and req.method == "GET":
-            return response({"ready": True})
+            ok = await run_in_threadpool(ready)
+            return response({"ready": ok}, 200 if ok else 503)
         if req.headers.getlist("host") != [origin[8:]] or req.headers.getlist("x-forwarded-proto") != ["https"]:
             return response({}, 403)
         cookie = req.cookies.get(COOKIE)
@@ -179,6 +188,8 @@ def create():
                 return result
             result = await run_in_threadpool(run, path, data, target if path == "/worker" else enabled)
             return response(result)
+        except dot.Replaced:
+            return response({}, 503)
         except PermissionError:
             return response({}, 403)
         except desk.inventory.Unavailable:

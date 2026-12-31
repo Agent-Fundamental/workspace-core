@@ -33,16 +33,7 @@ function clear() {
   byId('view').hidden = true;
   for (const id of ['notes', 'jobs', 'activity', 'code']) byId(id).textContent = '';
   form.reset();
-  pendingHere.clear();
-  if (pendingPrefix) {
-    for (const name of ['sessionStorage', 'localStorage']) {
-      try {
-        const storage = window[name];
-        for (const key of Object.keys(storage)) if (key.startsWith(pendingPrefix)) storage.removeItem(key);
-      } catch { /* Browser storage may be disabled. */ }
-    }
-    pendingPrefix = undefined;
-  }
+  pendingPrefix = undefined;
 }
 
 async function listJobs(args, signal) {
@@ -80,7 +71,7 @@ function pendingSlot(key) {
 }
 
 function hasPending() {
-  if (pendingHere.size) return true;
+  if ([...pendingHere.keys()].some(k => k.startsWith(pendingPrefix))) return true;
   try { if (Object.keys(sessionStorage).some(k => k.startsWith(pendingPrefix))) return true; } catch {}
   try { return Object.keys(localStorage).some(k => k.startsWith(pendingPrefix)); }
   catch { return false; }

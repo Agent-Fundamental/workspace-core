@@ -44,6 +44,10 @@ def routes(snapshot, project):
     return options
 
 
+class Replaced(PermissionError):
+    pass
+
+
 class Access:
     def __init__(self, db, binding=""):
         self.lock = threading.Lock()
@@ -57,18 +61,25 @@ class Access:
                           SET instance=excluded.instance, binding=excluded.binding,
                               state=CASE WHEN binding=excluded.binding THEN state END""", (digest(binding), self.instance))
 
+    def stored(self, db):
+        row = db.execute("SELECT state FROM dot_pair WHERE slot=1 AND instance=?", (self.instance,)).fetchone()
+        if row is None:
+            raise Replaced
+        return row[0]
+
     def session(self, db, now):
         self.used = {code: expiry for code, expiry in self.used.items() if expiry > now}
         if self.active and self.active["expires"] <= now:
             self.active = None
         if db is not None:
-            instance, saved = db.execute("SELECT instance, state FROM dot_pair WHERE slot=1").fetchone()
-            if instance != self.instance:
-                raise PermissionError
+            saved = self.stored(db)
             if saved:
                 state = json.loads(saved)
                 if time.time() < state["until"]:
                     return state
+                with dispatch._transaction(db):
+                    db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1 AND instance=? AND state=?",
+                               (self.instance, saved))
         return self.active
 
     @staticmethod
@@ -100,11 +111,12 @@ class Access:
 
     def request(self, db, root, enabled, data, guest=None):
         with self.lock:
+            now = time.monotonic()
+            current = self.session(db, now)
             if guest is not None:
-                now = time.monotonic()
                 if data["action"] == "read" and self.pending(guest, now):
                     return {"code": guest[:48]}
-                if data["action"] not in ("read", "propose", "run", "confirm") or not guest or not self.matches(self.session(db, now), guest):
+                if data["action"] not in ("read", "propose", "run", "confirm") or not self.matches(current, guest):
                     raise PermissionError
             return self._request(db, root, enabled, data, guest)
 

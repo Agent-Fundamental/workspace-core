@@ -238,6 +238,11 @@ def test_paired_reload_retries_first_read():
         };
         assert.equal((await run(input)).status, 'already_submitted');
         form.reset = () => {};
+        const stored = 'dot-unconfirmed-undefined-x';
+        page.sessionStorage = {[stored]: 'pending', removeItem(k) {delete this[k];}};
+        page.clear();
+        assert.equal(page.sessionStorage[stored], 'pending');
+        await page.update();
         page.fetch = async (url, options) => {
           assert.equal(JSON.parse(options.body).action, 'read');
           return {ok:true, json:async () => ({...state, grant:'new', auto:{agent:'codex', minutes:5}, slot:8})};
@@ -311,8 +316,12 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
             trusted = dict(link, **start.json(), proposals=True, persistent=True, auto=policy)
             state = (await owner.post("/api/dot", json=trusted)).json()
             assert state["auto"] == policy and state["persistent"]
+            assert (await guest.get("/health")).json()["ready"]
             opts["transport"] = httpx.ASGITransport(app=gateway.create())
+            assert (await guest.get("/health")).status_code == 503
+            assert (await guest.post("/dot/api", json={"action":"read"})).status_code == 503
             async with httpx.AsyncClient(**opts, cookies=guest.cookies) as reopened:
+                assert (await reopened.get("/health")).json()["ready"]
                 assert (await reopened.post("/dot/start", json={})).json() == {}
                 assert (await reopened.post("/dot/api", json={"action":"read"})).json()["until"] == state["until"]
                 assert (await reopened.post("/api/dot", json={"action":"revoke", "id":state["id"]})).status_code == 401
@@ -395,6 +404,10 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         assert len(replay["jobs"]) == 8 and all(j["id"] != job["slot"] for j in replay["jobs"])
         assert db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 9
         now = state["until"]
+        with pytest.raises(PermissionError):
+            request(dict(action="read"))
+        now -= 1
+        access = dot.Access(db)
         with pytest.raises(PermissionError):
             request(dict(action="read"))
         assert not request(dict(action="read"), None)
