@@ -30,6 +30,8 @@ except (OSError, yaml.YAMLError) as exc:
 
 FROM_RE = re.compile(r"^[ \t]*FROM(?![ \t]+\S+[ \t]+import\b)[ \t]+(?:--platform=\S+[ \t]+)?"
                      r"['\"]?([^'\"\s#]+)['\"]?(?:[ \t]+AS[ \t]+([\w.-]+))?", re.M | re.I)
+HEREDOC = re.compile(r"""(?<!<)<<-?(?!<)[ \t]*['"]?([\w.-]+)['"]?[^\n]*\n"""
+                     r"(.*?)(?:^[ \t]*\1[ \t]*\r?$|\Z)", re.M | re.S)
 
 
 def docker_images(text):
@@ -72,9 +74,9 @@ def images(path, text):
                     continue
                 if key.value == "dockerfile_inline":
                     yield from docker_images(value.value)
-                if key.value == "run" and "<<" in value.value:
-                    for block in value.value.split("<<"):
-                        yield from docker_images(block)
+                if key.value == "run":
+                    for block in HEREDOC.finditer(value.value):
+                        yield from docker_images(block[2])
                 if key.value == "patch" and file.stem.lower() == "kustomization":
                     yield from images("patch.yaml", value.value)
 
