@@ -59,8 +59,13 @@ async function propose({agent, prompt, minutes}, signal) {
   return state.jobs.find(job => job.status === 'pending');
 }
 
+const submittingJobs = new Set();
 async function runJob({agent, prompt, minutes}, signal) {
-  const state = await update({action: 'run', agent, prompt, minutes}, signal);
+  const input = JSON.stringify([agent, minutes, prompt.trim()]);
+  if (submittingJobs.has(input)) throw Error('Already in progress. Check Jobs.');
+  submittingJobs.add(input);
+  const state = await update({action: 'run', agent, prompt, minutes}, signal)
+    .finally(() => submittingJobs.delete(input));
   const job = state.jobs.find(job => job.id === state.submitted);
   if (job) return job;
   byId('status').textContent += ' · Already submitted. Result outside the latest eight jobs.';
@@ -206,8 +211,8 @@ async function send(payload, signal, start, key) {
     if (!reply.ok) {
       if (reply.status >= 500 || reply.status === 429) throw Error('Temporarily unavailable. Try again shortly.');
       if (reply.status === 400 && ['propose', 'run', 'confirm'].includes(payload.action)) {
+        if (payload.action === 'confirm') throw Error('Unable to confirm. Check Jobs.');
         if (key) forgetSlot(key, payload.slot);
-        if (payload.action === 'confirm') throw Error('No matching job found. Check Jobs before submitting again.');
         throw Error('Request declined. Refresh to check the policy, jobs and remaining budget.');
       }
       clear();
@@ -215,6 +220,10 @@ async function send(payload, signal, start, key) {
       throw Error('Check pairing and connection.');
     }
     const data = await reply.json();
+    if (data.not_submitted) {
+      forgetSlot(key, payload.slot);
+      throw Error('No matching job found. Check Jobs before submitting again.');
+    }
     error.textContent = '';
     if (start && !data.code) {
       active = true;
@@ -226,11 +235,16 @@ async function send(payload, signal, start, key) {
       byId('code').textContent = data.code;
       return data;
     }
+    const prefix = data.auto ? 'dot-unconfirmed-' + data.grant + '-' : undefined;
+    if (active && pendingPrefix && pendingPrefix !== prefix) {
+      clear();
+      throw Error('Pairing changed. Reload to check access.');
+    }
     active = true;
     byId('code').textContent = '';
     byId('view').hidden = false;
     policy = data.auto;
-    if (policy) pendingPrefix = 'dot-unconfirmed-' + data.until + '-';
+    pendingPrefix = prefix;
     const max = policy?.minutes ?? 60;
     const limit = form.elements.minutes;
     limit.max = max;

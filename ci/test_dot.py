@@ -212,7 +212,9 @@ def test_paired_reload_retries_first_read():
           return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
             slot:4, jobs:[{id:3, status:'queued'}], submitted:3})};
         };
-        assert.equal((await run(input)).id, 3);
+        const retry = run(input);
+        await assert.rejects(run(input), /Already in progress/);
+        assert.equal((await retry).id, 3);
         const cancel = new AbortController();
         const cancelled = {...input, prompt:'cancelled'};
         page.fetch = async (url, options) => {
@@ -236,6 +238,11 @@ def test_paired_reload_retries_first_read():
         };
         assert.equal((await run(input)).status, 'already_submitted');
         form.reset = () => {};
+        page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).action, 'read');
+          return {ok:true, json:async () => ({...state, grant:'new', auto:{agent:'codex', minutes:5}, slot:8})};
+        };
+        await assert.rejects(run(input), /Pairing changed/);
         page.clear();
         assert.equal(el('view').hidden, true);
         settled = true;
@@ -358,8 +365,10 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
             request(job)
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
+        assert request(dict(job, action="confirm")) == {"not_submitted": True}
         with pytest.raises(ValueError, match="Stale request"):
-            request(dict(job, action="confirm"))
+            request(job)
+        job["slot"] = request(dict(action="read"))["slot"]
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         state = request(job)
         assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7

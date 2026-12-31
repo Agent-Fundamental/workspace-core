@@ -186,7 +186,13 @@ class Access:
                     raise ValueError("Invalid proposal")
                 existing = next((r for r in requests.values() if r["status"] == "pending" and
                                  (r["agent"], r["minutes"], r["prompt"]) == (agent, minutes, prompt)), None)
-                if auto and (action == "confirm" or data["slot"] != session["next"]):
+                if action == "confirm" and data["slot"] not in requests:
+                    if data["slot"] == session["next"]:
+                        # Retire the slot before a delayed submission can claim it.
+                        session["next"] = secrets.token_hex(16)
+                        db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
+                    return {"not_submitted": True}
+                if auto and data["slot"] != session["next"]:
                     if data["slot"] not in requests:
                         raise ValueError("Stale request")
                     existing = dispatch.lookup(db, data["slot"])
@@ -245,6 +251,7 @@ class Access:
             if result_id:
                 state["submitted"] = result_id
             if auto:
+                state["grant"] = digest(session["id"])[:32]
                 state["slot"] = session["next"]
             if guest is None:
                 state["id"] = session["id"]
