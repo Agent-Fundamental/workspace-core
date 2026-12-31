@@ -131,7 +131,7 @@ class Access:
         with dispatch._transaction(db) as timestamp:
             now = time.monotonic()
             session = self.session(db, now)
-            if was_active and not session and (guest is not None or data["action"] != "read"):
+            if was_active and not session and (guest is not None or data["action"] in ("approve", "reject")):
                 return None  # Commit expiry before reporting denied access.
             if session is self.active and session:
                 session = deepcopy(session)
@@ -276,6 +276,7 @@ class Access:
             if auto:
                 state["grant"] = digest(session["id"])[:32]
                 state["slot"] = session["next"]
+                state["now"] = timestamp
             if guest is None:
                 state["id"] = session["id"]
         if action == "link":

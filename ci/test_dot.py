@@ -238,8 +238,9 @@ def test_paired_reload_retries_first_read():
         };
         assert.equal((await run(input)).status, 'already_submitted');
         form.reset = () => {};
-        const stored = 'dot-unconfirmed-undefined-x';
-        page.sessionStorage = {[stored]: 'pending', removeItem(k) {delete this[k];}};
+        const stored = 'dot-unconfirmed-undefined-undefined-x';
+        const future = 'dot-unconfirmed-9999999999-other-key';
+        page.sessionStorage = {[stored]: 'pending', [future]: 'keep', removeItem(k) {delete this[k];}};
         page.clear();
         assert.equal(page.sessionStorage[stored], 'pending');
         await page.update();
@@ -249,6 +250,7 @@ def test_paired_reload_retries_first_read():
         };
         await assert.rejects(run(input), /Pairing changed/);
         assert.equal(page.sessionStorage[stored], undefined);
+        assert.equal(page.sessionStorage[future], 'keep');
         page.clear();
         assert.equal(el('view').hidden, true);
         settled = true;
@@ -414,6 +416,14 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         with pytest.raises(PermissionError):
             request(dict(action="read"))
         assert not request(dict(action="read"), None)
+        _, first = access.start(None, db)
+        current = request(dict(link, **first), None)
+        now = current["until"] - 1
+        monkeypatch.setattr(dot.time, "time", lambda: now + int(db.in_transaction))
+        _, second = access.start(None, db)
+        current = request(dict(link, **second), None)
+        now = current["until"] - 1
+        assert request(dict(action="revoke", id=current["id"]), None) == {}
         other, fresh = access.start(None, db)
         request(dict(link, **fresh, persistent=False, auto=None), None)
         now -= 1

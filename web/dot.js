@@ -24,8 +24,9 @@ function unregisterTools() {
   }
 }
 
-function pruneReceipts(keep) {
-  const stale = k => k.startsWith('dot-unconfirmed-') && !(keep && k.startsWith(keep));
+function pruneReceipts(now) {
+  const stale = k => (pendingPrefix && k.startsWith(pendingPrefix)) ||
+    Number(/^dot-unconfirmed-(\d+)-/.exec(k)?.[1]) <= now;
   for (const name of ['sessionStorage', 'localStorage']) {
     try {
       const storage = window[name];
@@ -233,13 +234,12 @@ async function send(payload, signal, start, key) {
     }
     if (data.code) {
       if (active) clear();
-      if (start) pruneReceipts();
       byId('status').textContent = 'Enter this code in Work > Dot within 5 minutes. Never enter an owner key here.';
       byId('code').textContent = data.code;
       return data;
     }
-    const prefix = data.auto ? 'dot-unconfirmed-' + data.grant + '-' : undefined;
-    if (!pendingPrefix || pendingPrefix !== prefix) pruneReceipts(prefix);
+    const prefix = data.auto ? 'dot-unconfirmed-' + data.until + '-' + data.grant + '-' : undefined;
+    if (pendingPrefix !== prefix) pruneReceipts(data.now);
     if (active && pendingPrefix && pendingPrefix !== prefix) {
       clear();
       throw Error('Pairing changed. Reload to check access.');
