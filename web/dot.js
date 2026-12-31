@@ -12,10 +12,19 @@ function currentToolManager() {
     .find(m => typeof m?.registerTool === 'function');
 }
 
+function unregisterTools() {
+  if (!registration) return;
+  const {manager, names, controller} = registration;
+  registration = undefined;
+  controller.abort();
+  for (const name of names) {
+    try { manager.unregisterTool?.(name); } catch { /* Already removed by abort. */ }
+  }
+}
+
 function clear() {
   active = false;
-  registration?.controller.abort();
-  registration = undefined;
+  unregisterTools();
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
   byId('view').hidden = true;
   for (const id of ['notes', 'jobs', 'activity', 'code']) byId(id).textContent = '';
@@ -39,7 +48,7 @@ async function propose({agent, prompt, minutes}) {
 async function register(proposals) {
   const manager = currentToolManager();
   if (manager !== registration?.manager || proposals !== registration?.proposals) {
-    registration?.controller.abort();
+    unregisterTools();
     registration = manager && {manager, proposals, controller: new AbortController(), names: new Set()};
   }
   if (!proposals) form.removeAttribute('toolname');

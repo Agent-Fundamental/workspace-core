@@ -73,6 +73,22 @@ def test_registration_recovers_after_partial_failure():
         await page.register(false);
         assert.equal(signal.aborted, false);
         assert.deepEqual(calls.slice(6), ['list_jobs', 'read_context']);
+        delete document.modelContext;
+        delete page.window.toolManager;
+        const registered = new Set();
+        page.navigator.modelContext = {
+          registerTool({name}) {
+            if (registered.has(name)) throw Error('duplicate');
+            registered.add(name);
+          },
+          unregisterTool(name) { registered.delete(name); }
+        };
+        await page.register(true);
+        assert.equal(registered.size, 3);
+        await page.register(false);
+        assert.deepEqual([...registered], ['list_jobs', 'read_context']);
+        page.clear();
+        assert.equal(registered.size, 0);
       })().catch(e => { console.error(e); process.exitCode = 1; });
     """], check=True, timeout=10)
 
