@@ -265,7 +265,9 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
 
 def test_pc_cancel_during_fetch(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    subprocess.run(["git", "init", "-q", tmp_path], check=True)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "unrelated"))
+    subprocess.run(["git", "init", "-q", tmp_path], check=True, env=worker.runner.pc_git_env())
+    assert not (tmp_path / "unrelated").exists()
     marker = tmp_path / "stopped"
     script = """import os, signal, sys, time
 from pathlib import Path
