@@ -175,7 +175,7 @@ def refresh(repo, project, branch, checkpoint, deadline):
     ref = "refs/worktree/workspace-worker/" + hashlib.sha256(os.fsencode(Path.home())).hexdigest()[:24]
     cmd.append(f"+refs/heads/{branch}:{ref}")
     env = dict(runner.pc_git_env(), GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
-               SSH_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
+               GIT_ASKPASS="/bin/false", SSH_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
     checkpoint()
     with subprocess.Popen(cmd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:

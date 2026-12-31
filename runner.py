@@ -92,7 +92,10 @@ def snapshot(repo, root, target=None, *, branch="main", source_ref=None, checkpo
             for path in gitdir.rglob("*"):
                 if path.is_symlink():
                     raise ValueError("Kho Git công ty có liên kết.")
-        env = ticket.work_environment(PROFILE / "cli") if ORG else (pc_git_env() if source_ref else None)
+        env = ticket.work_environment(PROFILE / "cli") if ORG else None
+        if source_ref and not ORG:
+            # Snapshot reads stay offline, including on Git versions without GIT_NO_LAZY_FETCH.
+            env = dict(pc_git_env(), GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")
         def git(*args):
             if checkpoint:
                 checkpoint()

@@ -182,6 +182,7 @@ def test_snapshot_renews_lease_and_checks_deadline(tmp_path, monkeypatch, stop):
         return stop and len(beats) == 2
     def git(argv, **kwargs):
         now[0] += 5
+        assert kwargs["env"]["GIT_ALLOW_PROTOCOL"] == "" and kwargs["env"]["GIT_NO_LAZY_FETCH"] == "1"
         return b"abc" if "rev-parse" in argv else b"100644 blob abc 1\tx.py\0"
     monkeypatch.setattr(subprocess, "check_output", git)
     job = dict(JOB, project="example")
@@ -260,8 +261,9 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
 def test_pc_cancel_during_fetch(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     marker = tmp_path / "stopped"
-    script = """import signal, sys, time
+    script = """import os, signal, sys, time
 from pathlib import Path
+assert os.environ['GIT_ASKPASS'] == '/bin/false' and os.environ['GIT_TERMINAL_PROMPT'] == '0'
 def stop(*args):
     Path(sys.argv[1]).touch()
     sys.exit(0)
