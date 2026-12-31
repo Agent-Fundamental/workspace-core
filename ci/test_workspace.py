@@ -206,6 +206,9 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
         return git("-C", upstream, "rev-parse", "HEAD")
     original = commit("old")
     git("clone", "-q", upstream.as_uri(), repo)
+    if not managed:
+        git("-C", repo, "worktree", "add", "-q", "--detach", home / "linked")
+        repo = home / "linked"
     monkeypatch.setattr(setup_pc, "public_url", lambda name: upstream.as_uri())
     (repo / "version.md").write_text("local edit")
     config = dict(projects={"workspace": str(repo)}, models={},
@@ -213,6 +216,11 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
     monkeypatch.setattr(worker.runner, "MODELS", {})
     read_version = """printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\\n' "$(cat version.md)" """
     monkeypatch.setattr(worker.runner, "command", lambda job: (["sh", "-c", read_version], ""))
+    snapshot = worker.runner.snapshot
+    def concurrent_fetch(*args, **kwargs):
+        git("-C", repo, "update-ref", "refs/remotes/origin/" + branch, original)
+        return snapshot(*args, **kwargs)
+    monkeypatch.setattr(worker.runner, "snapshot", concurrent_fetch)
 
     def run(index):
         result = {"output": ""}
@@ -236,11 +244,21 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
 
 def test_pc_cancel_during_fetch(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(setup_pc, "project_fetch", lambda *args: ("main", ["sleep", "30"]))
+    marker = tmp_path / "stopped"
+    script = """import signal, sys, time
+from pathlib import Path
+def stop(*args):
+    Path(sys.argv[1]).touch()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+time.sleep(30)
+"""
+    monkeypatch.setattr(setup_pc, "project_fetch", lambda *args: ("main", [sys.executable, "-c", script, marker]))
     monkeypatch.setattr(worker.runner, "snapshot", lambda *a, **kw: pytest.fail("Unexpected snapshot"))
     config = dict(projects={"example": str(tmp_path)})
     assert worker.execute(config, dict(JOB, project="example"), lambda: False, {},
                           time.monotonic() + 0.5) == "cancelled"
+    assert marker.exists()
 
 
 def test_codex_usage_counts_all_turns():

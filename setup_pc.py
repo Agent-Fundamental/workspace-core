@@ -49,11 +49,12 @@ def public_url(name):
 
 
 def project_fetch(repo, name, branch):
-    if repo.resolve() != repo or (repo / ".git").is_symlink() or not (repo / ".git").is_dir():
+    managed = name in ticket.REPOS and repo == public_path(name)
+    gitdir = repo / ".git"
+    if repo.resolve() != repo or gitdir.is_symlink() or not (gitdir.is_dir() or (not managed and gitdir.is_file())):
         raise ValueError("Invalid project directory.")
     git = ["git", "-C", repo]
     origin = subprocess.check_output([*git, "remote", "get-url", "origin"], stderr=subprocess.DEVNULL, timeout=5)
-    managed = name in ticket.REPOS and repo == public_path(name)
     if managed:
         if origin.strip() != public_url(name).encode():
             raise ValueError("Unexpected project origin.")

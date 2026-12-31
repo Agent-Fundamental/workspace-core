@@ -157,6 +157,9 @@ def receive(raw, result):
 
 def refresh(repo, project, branch, checkpoint):
     branch, cmd = setup_pc.project_fetch(repo, project, branch)
+    # One PC worker holds pc.lock. Other fetches can move origin while we prepare the copy.
+    ref = "refs/workspace-worker/snapshot"
+    cmd.append(f"+refs/heads/{branch}:{ref}")
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
                GIT_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
     checkpoint()
@@ -170,11 +173,15 @@ def refresh(repo, project, branch, checkpoint):
                     checkpoint()
         finally:
             if proc.returncode is None:
-                runner.notify_group(proc, signal.SIGKILL)
+                runner.notify_group(proc, signal.SIGTERM)
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    runner.notify_group(proc, signal.SIGKILL)
     checkpoint()
     if proc.returncode:
         raise ValueError("Fetch failed")
-    return branch
+    return ref
 
 
 def execute(config, job, beat, result, deadline):
@@ -182,7 +189,7 @@ def execute(config, job, beat, result, deadline):
     root.mkdir(mode=0o700, parents=True)
     project = job["project"]
     repo = None if project == "scratch" else Path(config["projects"][project]).expanduser()
-    branch = config.get("branches", {}).get(project, "main")
+    ref = None
     next_update = 0
     class Stopped(Exception):
         pass
@@ -199,11 +206,12 @@ def execute(config, job, beat, result, deadline):
         checkpoint()
         if repo:
             try:
-                branch = refresh(repo, project, branch, checkpoint)
+                branch = config.get("branches", {}).get(project, "main")
+                ref = refresh(repo, project, branch, checkpoint)
             except (OSError, ValueError, subprocess.SubprocessError):
                 result["output"] = "Project refresh failed. Check the PC network, origin and branch. No agent started."
                 return "failed"
-        base = runner.snapshot(repo, root, branch=branch, checkpoint=checkpoint)
+        base = runner.snapshot(repo, root, source_ref=ref, checkpoint=checkpoint)
     except Stopped:
         return "cancelled"
     agent = job["agent"]

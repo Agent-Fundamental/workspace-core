@@ -67,7 +67,7 @@ def projects():
     return paths
 
 
-def snapshot(repo, root, target=None, *, branch="main", checkpoint=None):
+def snapshot(repo, root, target=None, *, branch="main", source_ref=None, checkpoint=None):
     if target and not ticket.valid_target(target):
         raise ValueError("Tệp nằm ngoài phạm vi cho phép.")
     base = ""
@@ -87,7 +87,8 @@ def snapshot(repo, root, target=None, *, branch="main", checkpoint=None):
             env = ticket.work_environment(PROFILE / "cli") if ORG else None
             return subprocess.check_output(["git", "-C", repo, *args], env=env, stderr=subprocess.DEVNULL, timeout=10)
 
-        base = git("rev-parse", "--verify", "HEAD" if ORG else "refs/remotes/origin/" + branch).decode().strip()
+        ref = "HEAD" if ORG else (source_ref or "refs/remotes/origin/" + branch)
+        base = git("rev-parse", "--verify", ref).decode().strip()
         tree = git("ls-tree", "-rlz", base, *(["--", target] if target else []))
         total = count = 0
         for entry in tree.split(b"\0"):
