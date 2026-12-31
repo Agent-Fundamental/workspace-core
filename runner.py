@@ -268,8 +268,9 @@ def codex_binary(launcher):
         platform = "codex-linux-" + {"x86_64": "x64", "aarch64": "arm64"}.get(arch, arch)
         roots = (package / "node_modules/@openai" / platform, package.parent / platform, package)
         binary = next((root / vendor for root in roots if (root / vendor).is_file()), binary).resolve(strict=True)
-    if (binary.name == "codex" and binary.is_file() and not binary.is_relative_to("/usr")
-            and os.access(binary, os.X_OK) and re.fullmatch(r"[/\w.+ @-]+", str(binary))):
+    if (re.fullmatch(r"codex(?:-(?:x86_64|aarch64)-unknown-linux-(?:musl|gnu))?", binary.name)
+            and binary.is_file() and not binary.is_relative_to("/usr")
+            and os.access(binary, os.X_OK) and re.fullmatch(r"[/\w.+ @()'-]+", str(binary))):
         with binary.open("rb") as stream:
             if stream.read(4) == b"\x7fELF":
                 return binary

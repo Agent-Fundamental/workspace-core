@@ -239,8 +239,17 @@ def test_linux_codex_binary_only(tmp_path, monkeypatch):
     link.rename(target)
     link.symlink_to(target, target_is_directory=True)
     assert str(bundled.resolve()) in worker.runner.codex_permissions()
+    cli.unlink()
+    standalone = cli.parent / "Dev's CLI (work)/codex-x86_64-unknown-linux-musl"
+    standalone.parent.mkdir()
+    bundled.rename(standalone)
+    cli.symlink_to(standalone)
+    policy = tomllib.loads(worker.runner.codex_permissions())["permissions"]["desk"]
+    assert policy["filesystem"][str(standalone)] == "read"
+
     def denied(*args, **kwargs):
         raise PermissionError
+
     monkeypatch.setattr(type(cli), "open", denied)
     policy = tomllib.loads(worker.runner.codex_permissions())["permissions"]["desk"]
     assert policy["filesystem"] == {":minimal": "read", ":workspace_roots": "write"}
