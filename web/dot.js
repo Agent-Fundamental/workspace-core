@@ -7,7 +7,7 @@ const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-fo
 let registration;
 let timer, active = false, queue = Promise.resolve();
 
-function toolManager() {
+function currentToolManager() {
   return [document.modelContext, window.toolManager, navigator.modelContext]
     .find(m => typeof m?.registerTool === 'function');
 }
@@ -36,7 +36,7 @@ async function propose({agent, prompt, minutes}) {
 }
 
 async function register(proposals) {
-  const manager = toolManager();
+  const manager = currentToolManager();
   if (manager !== registration?.manager) {
     registration?.controller.abort();
     registration = manager && {manager, controller: new AbortController(), names: new Set()};
@@ -175,4 +175,4 @@ toolForms.list_jobs.onsubmit = event => {
   else if (!event.agentInvoked) location.reload();
 };
 const initial = update({}, true).then(data => data || update()).catch(showError);
-toolManager()?.waitForToolsUntil?.(initial);
+currentToolManager()?.waitForToolsUntil?.(initial);

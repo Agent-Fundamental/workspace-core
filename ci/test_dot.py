@@ -75,14 +75,17 @@ def test_paired_reload_retries_first_read():
       const document = {getElementById: () => ({}), querySelector: () => ({})};
       let ready;
       const toolManager = {registerTool() {}, waitForToolsUntil(promise) { ready = promise; }};
-      const page = {document, window:{toolManager}, navigator:{}, AbortController, clearTimeout, setTimeout: fn => calls.push(fn),
+      const page = {document, toolManager, navigator:{}, AbortController, clearTimeout, setTimeout: fn => calls.push(fn),
         fetch: async path => {
           paths.push(path);
           return paths.length === 1 ? {ok:true, json:async () => ({})} : {status:503};
         }};
+      page.window = page;
       require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
-      assert.equal(typeof ready.then, 'function');
-      ready.then(() => {
+      let settled = false;
+      ready.then(() => { settled = true; });
+      setImmediate(() => {
+        assert.ok(settled);
         calls.at(-1)();
         setImmediate(() => assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']));
       });
