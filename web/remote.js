@@ -136,10 +136,12 @@
     link.rel = 'noopener noreferrer';
     const output = node('pre', details);
     const usage = node('p', details, 'rq-meta');
+    const keep = node('button', details, 'rq-link');
+    keep.type = 'button';
     const stop = node('button', card, 'rq-stop');
     stop.type = 'button';
     stop.onclick = () => mutate({action: 'cancel', id});
-    return {card, route, status, title, meta, summary, link, output, usage, stop};
+    return {card, route, status, title, meta, summary, link, output, usage, stop, keep};
   }
 
   function renderJobs() {
@@ -176,8 +178,18 @@
         if (end) row.output.scrollTop = row.output.scrollHeight;
       }
       const unknown = t('chưa rõ', 'unknown');
-      row.usage.textContent = 'Tokens: ' + (job.tokens?.toLocaleString(locale) ?? unknown) +
-        ' · ' + t('Chi phí', 'Cost') + ': ' + (job.usd == null ? unknown : cost.format(job.usd));
+      const parts = ['Tokens: ' + (job.tokens?.toLocaleString(locale) ?? unknown)];
+      if (job.usage) {
+        const {input, cached, output} = job.usage;
+        parts.push(input.toLocaleString(locale) + t(' vào', ' input') +
+          (cached == null ? '' : ' (' + cached.toLocaleString(locale) + t(' từ cache)', ' cached)')),
+          output.toLocaleString(locale) + t(' ra', ' output'));
+      }
+      parts.push(t('Chi phí', 'Cost') + ': ' + (job.usd == null ? unknown : cost.format(job.usd)));
+      row.usage.textContent = parts.join(' · ');
+      row.keep.hidden = job.status !== 'done' || !job.output.trim();
+      row.keep.textContent = t('Đề xuất ghi chú', 'Propose note');
+      row.keep.onclick = () => window.inventoryUI.suggest(job.output, 'Job ' + job.id, job.project);
       row.stop.hidden = !['queued', 'running'].includes(job.status);
       row.stop.disabled = writing;
       row.stop.textContent = job.status === 'queued' ? t('Hủy tác vụ', 'Cancel job') : t('Dừng tác vụ', 'Stop job');

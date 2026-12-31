@@ -158,6 +158,7 @@ def request(root: Path, db: sqlite3.Connection, payload: dict, projects: set[str
             item = {key: payload[key] for key in ("title", "body", "kind", "source", "project")}
             item["review"] = payload.get("review") or (date.today() + timedelta(days=90)).isoformat()
             _fields(item)
+            _require(not delivery.KEY_TEXT.search("\n".join(item[key] for key in ("title", "body", "source"))))
             _require(date.fromisoformat(item["review"]) > date.today())
             _require(item["project"] == "" or item["project"] in projects)
             item.update(id=uuid4().hex, status="pending", rev=1)

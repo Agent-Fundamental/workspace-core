@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import closing
 import hashlib
+import json
 import os
 import secrets
 import sqlite3
@@ -15,6 +16,7 @@ import desk
 import dispatch
 import gateway
 import modes
+import setup_pc
 import worker
 import ticket
 
@@ -54,6 +56,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             assert (await user.post("/api/save", json=draft)).is_success
             assert (await user.post("/api/save", json=draft)).status_code == 409
             note = dict(action="propose", project="scratch", title="Rule", body="Test note", source="test", kind="memory")
+            assert (await user.post("/api/inventory", json=dict(note, body=keys["hub"]))).status_code == 400
             ident = (await user.post("/api/inventory", json=note)).json()["item"]["id"]
             payload = dict(JOB, notes=[ident])
             assert (await user.post("/api/jobs", json=payload)).status_code == 400
@@ -115,7 +118,8 @@ def test_pc_worker(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     executable = tmp_path / "codex"
     executable.write_text("#!/bin/sh\nprintf '%s\\n' " +
-                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY test"}}'\n""".replace("KEY", "x"*43))
+                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY test"}}' """.replace("KEY", "x"*43) +
+                          """'{"type":"turn.completed","usage":{"input_tokens":70,"cached_input_tokens":50,"output_tokens":5}}'\n""")
     executable.chmod(0o700)
     monkeypatch.setattr(worker.runner, "MODELS", {})
     with closing(sqlite3.connect(":memory:")) as db:
@@ -132,9 +136,12 @@ def test_pc_worker(tmp_path, monkeypatch):
         assert worker.once(dict(role="pc", url="https://desk.example.org", key="test", projects={}, models={}))
         job = dispatch.request(db, dict(action="list"), {"pc"})["jobs"][0]
         assert job["status"] == "done" and job["output"].strip() == "Ready [redacted] [redacted]"
+        assert job["tokens"] == 75 and job["usage"] == dict(input=70, output=5, cached=50)
         assert attempts.count("claim") == 1 and attempts.count("finish") == 2
         params = dict(agent="codex", events=[dict(text="test")])
-        assert "-p" not in worker.runner.command(params)[0]
+        command = worker.runner.command(params)[0]
+        assert "-p" not in command and "features.apps=false" in command
+        assert "model_auto_compact_token_limit=150000" in command
         (tmp_path / ".codex").mkdir()
         (tmp_path / ".codex/worker.config.toml").touch()
         assert "-p" in worker.runner.command(params)[0]
@@ -148,11 +155,61 @@ def test_invalid_worker_output(monkeypatch):
         return {"job": job}
     def bridge(config, job, beat, result, deadline):
         result["output"] = "label\0" + "a" * 43
+        result.update(tokens=4, usage=dict(input=3, output=1, cached=0))
         return "done"
     monkeypatch.setattr(worker, "call", call)
     monkeypatch.setattr(worker, "bridge", bridge)
     worker.once(dict(role="hub-api", url="https://desk.example.org", key="test"))
     assert sent[-1]["output"] == "[redacted]"
+    assert sent[-1]["tokens"] == 4 and "usage" not in sent[-1]
+
+
+def test_usage_compatibility():
+    counts = dict(input_tokens=10, output_tokens=2)
+    usage = worker.runner.token_usage
+    assert usage(dict(counts, cache_read_input_tokens=4, cache_creation_input_tokens=1)) == dict(input=15, output=2, cached=4)
+    assert usage(dict(counts, cache_read_tokens=3, total_tokens=12)) == dict(input=10, output=2, cached=3)
+    assert usage(dict(counts, cache_read_tokens=3, total_tokens=15)) == dict(input=13, output=2, cached=3)
+    with closing(sqlite3.connect(":memory:")) as db:
+        dispatch.request(db, JOB, {"pc"})
+        job = dispatch.worker(db, "pc", CLAIM)["job"]
+        finish = dict(action="finish", id=job["id"], lease=job["lease"], tokens=12, status="done")
+        for detail in ([], dict(input=11, output=2), dict(input=10, output=2, cached=11)):
+            with pytest.raises(ValueError):
+                dispatch.worker(db, "pc", dict(finish, usage=detail))
+        dispatch.worker(db, "pc", finish)
+        assert "usage" not in dispatch.request(db, dict(action="list"), {"pc"})["jobs"][0]
+
+
+def test_pc_setup(tmp_path, monkeypatch):
+    folder = tmp_path.resolve()
+    monkeypatch.setattr(setup_pc.setup_keys, "HOME", folder)
+    path = folder / "pc.json"
+    settings = dict(role="pc", key=secrets.token_urlsafe(32), url="https://desk.example.org", projects={}, models={})
+    path.write_text(json.dumps(settings))
+    path.chmod(0o600)
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    with pytest.raises(ValueError):
+        setup_pc.startup(True)
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu 24.04")
+    scripts = []
+    run = subprocess.run
+    def simulate(argv, **kwargs):
+        assert argv[0] == "powershell.exe" and kwargs["check"]
+        scripts.append(argv[-1])
+    monkeypatch.setattr(subprocess, "run", simulate)
+    monkeypatch.setattr(sys, "argv", ["setup_pc.py", "--startup", "on"])
+    previous = os.umask(0o077)
+    try:
+        setup_pc.main()
+        launch = folder / "start-pc.sh"
+        run(["sh", "-n", launch], check=True)
+        assert "worker.py" in launch.read_text() and settings["key"] not in launch.read_text()
+        assert "Ubuntu 24.04" in scripts[-1] and settings["key"] not in scripts[-1]
+        setup_pc.startup(False)
+        assert not launch.exists() and "Remove-Item" in scripts[-1] and json.loads(path.read_text()) == settings
+    finally:
+        os.umask(previous)
 
 
 def test_hub_bridge(monkeypatch):

@@ -165,7 +165,7 @@ def _validate(path, data, media):
             text(data.get("location", ""), 2000)
     encoded = json.dumps(data, ensure_ascii=False)
     scan = "\n".join([value for value in data.values() if isinstance(value, str)] + [str(value) for key in ("updates", "photos") for item in data.get(key, []) for value in item.values()])
-    if delivery.PRIVATE.search(scan) or SECRET_MARKER.search(scan):
+    if delivery.PRIVATE.search(scan) or delivery.KEY_TEXT.search(scan) or SECRET_MARKER.search(scan):
         raise ValueError("Hãy bỏ bí mật, đường dẫn máy cá nhân và tham chiếu hội thoại trước khi gửi.")
     if len(encoded.encode()) > 180000:
         raise ValueError("Nội dung vượt giới hạn.")

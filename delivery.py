@@ -14,6 +14,7 @@ if REPO and not re.fullmatch(r"[a-zA-Z0-9][\w-]*/[a-zA-Z0-9][\w.-]*", REPO):
 API = "repos/" + REPO
 URL = "https://github.com/" + REPO + "/pull/"
 FIELDS = {"id", "rev", "slug", "title", "summary", "body", "kind", "pr", "updated"}
+KEY_TEXT = re.compile(r"(?<![\w-])[\w-]{43}(?![\w-])", re.ASCII)
 PRIVATE = re.compile(
     r"-----BEGIN[\w ]*PRIVATE KEY(?: BLOCK)?-----|(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[\w-]{16,}"
     r"|https?://[^\s/]+:[^\s/@]+@|\bBearer\s+[\w.+/-]{12,}"
@@ -55,7 +56,8 @@ def validate(draft, *, exporting=True):
             raise ValueError()
     except (ValueError, TypeError, AttributeError):
         raise ValueError("Invalid article date.") from None
-    if exporting and PRIVATE.search("\n".join(draft[key] for key in ("slug", "title", "summary", "body"))):
+    text = "\n".join(draft[key] for key in ("slug", "title", "summary", "body"))
+    if exporting and (PRIVATE.search(text) or KEY_TEXT.search(text)):
         raise ValueError("Remove private conversation references, local paths or credentials before exporting.")
     return date.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 

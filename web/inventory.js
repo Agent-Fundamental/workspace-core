@@ -129,6 +129,11 @@
         bar.append(control);
       }
       if (item.status === 'approved' && item.review > localDate()) {
+        if (!state.library?.org) bar.append(button(['Viết bản nháp', 'Start draft'], () =>
+          window.deskUI.createDraft(item.body, item.title)));
+        bar.append(button(['Tải Markdown', 'Download Markdown'], () => {
+          download('# ' + item.title + '\n\n' + item.body + '\n', item.kind + '-' + item.id + '.md');
+        }));
         bar.append(button(['Sao chép', 'Copy'], async () => {
           try {
             await navigator.clipboard.writeText(item.title + '\n' + item.body);
@@ -180,8 +185,10 @@
     if (!view) return;
     if (!list) {
       const header = element('header');
-      header.append(label('h1', ['Kho cá nhân', 'Personal inventory']),
+      const actions = element('div', '', 'inventory-actions');
+      actions.append(button(['Nhập Markdown', 'Import Markdown'], importNote),
         button(['Đề xuất mục', 'Propose item'], () => suggest('', '', '')));
+      header.append(label('h1', ['Kho cá nhân', 'Personal inventory']), actions);
       const wrap = element('label');
       search = element('input');
       search.type = 'search';
@@ -224,7 +231,29 @@
     selected.clear();
     renderPicker();
   }
-  function suggest(body = '', source = '', projectId = '') {
+  function importNote() {
+    const file = element('input');
+    file.type = 'file';
+    file.accept = '.md';
+    file.onchange = async () => {
+      const note = file.files[0];
+      if (!note) return;
+      try {
+        if (!/\.md$/i.test(note.name) || note.size > 65536) throw Error();
+        const raw = new TextDecoder('utf-8', {fatal:true}).decode(await note.arrayBuffer()).trim();
+        if (!raw || raw.includes('\0')) throw Error();
+        const heading = raw.match(/^# +(.+)(?:\r?\n|$)/);
+        const title = heading?.[1] || note.name.slice(0, -3);
+        const body = raw.slice(heading?.[0].length || 0).trim();
+        const types = {'profile.md': 'profile', 'fleet.md': 'tool-guide', 'skill.md': 'skill'};
+        suggest(body, 'Markdown', '', title, types[note.name.toLowerCase()] || 'note');
+      } catch {
+        message.textContent = t('Chọn tệp .md UTF-8 tối đa 64 KB.', 'Choose a UTF-8 .md file up to 64 KB.');
+      }
+    };
+    file.click();
+  }
+  function suggest(body = '', source = '', projectId = '', name = '', category = '') {
     if (dialog?.open) return;
     dialog = element('dialog');
     dialog.className = 'inventory-dialog';
@@ -247,7 +276,11 @@
       node.value = value;
       select.append(node);
     }
-    const title = field('input', ['Tiêu đề', 'Title'], '', 100);
+    if (category) form.append(label('p', [
+      'Chỉ giữ nội dung muốn chia sẻ. Khi gửi, tối đa 2.000 ký tự sẽ vào kho chờ duyệt.',
+      'Keep only what you want to share. Submit up to 2,000 characters for approval.'
+    ]));
+    const title = field('input', ['Tiêu đề', 'Title'], name, 100);
     title.required = title.autofocus = true;
     const content = field('textarea', ['Nội dung', 'Body'], body, 2000);
     content.required = true;
@@ -257,7 +290,7 @@
     review.type = 'date';
     const kind = field('select', ['Loại', 'Kind'], '');
     for (const [value, pair] of Object.entries(kinds)) option(kind, value, pair);
-    kind.value = source.startsWith('chist') ? 'handoff' : 'note';
+    kind.value = category || (source.startsWith('chist') ? 'handoff' : 'note');
     const target = field('select', ['Dự án', 'Project'], '');
     option(target, '', personal);
     const projectIds = new Set([...projects.map(p => p.id), ...items.map(item => item.project), projectId]);
@@ -278,6 +311,11 @@
       event.preventDefault();
       if (form.inert) return;
       for (const input of [title, content, origin]) {
+        if (/(?:^|[^\w-])[\w-]{43}(?![\w-])|-----BEGIN[\w ]*PRIVATE KEY|(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[\w-]{16,}|\bBearer\s+[\w.+/-]{12,}/i.test(input.value)) {
+          error.textContent = t('Gỡ khóa hoặc thông tin đăng nhập trước khi gửi.', 'Remove possible credentials before submitting.');
+          input.focus();
+          return;
+        }
         if ((input.required && !input.value.trim()) || input.value.length > input.maxLength) {
           error.textContent = t('Kiểm tra trường', 'Check field') + ' ' + input.labels[0].firstChild.textContent +
             ' (' + t('tối đa', 'maximum') + ' ' + input.maxLength + ').';

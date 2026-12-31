@@ -23,7 +23,19 @@ Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim r
 
 Optional experimental CC Hub API bridge: use `hub-api` instead of `hub` only on a trusted dedicated host with a dedicated machine and authorized token. It opens a chat session at cc.khoindq.com and sends the prompt there. Confirm API compatibility and permissions before enabling. The API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
 
+## Update a paired PC
+
+Stop the previous worker when idle. Keep the new checkout in a stable location in your WSL home. Run `sh install.sh pc-update` with Python 3.11+, Git and Windows interop available. It reuses the existing PC key and model choices, registers the public Workspace Core project, enables a minimized shortcut for this Windows user at sign-in and starts the worker in the current terminal. The shortcut needs the same WSL distribution and CLI paths. It does not start before sign-in or keep a sleeping PC awake. Stop with Ctrl+C. Disable future launches with `python3 setup_pc.py --startup off`.
+
+For manual startup, run `python3 setup_pc.py --add workspace`, then `python3 worker.py pc`. Refresh public snapshots with the same setup command. Add any of `fleet loopkit bible chist` after `--add` as needed. Until Workspace Core lands on main, its snapshot uses origin/feat/workspace-core. For your own trusted personal checkout, fetch origin/main and use `python3 setup_pc.py --project example=/absolute/path`. Restart after changing project or model settings. Review copied files before sending tasks to a model. File filters cannot detect every secret.
+
+For a dedicated CC Hub VM, sign in to Claude there and run `sh install.sh hub-start` inside a terminal or tmux session. Enter only the HTTPS origin and the separate Hub worker key when prompted. Leave it running. Verify the Hub target shows Claude online and try a scratch job. VM mode is text only. Do not run the API bridge at the same time.
+
+Update Web and workers independently. New workers report input, output and cache details on completion when supported by both ends. Cached tokens are part of input. Older jobs retain their original totals. CLI usage is not a billing estimate.
+
 ## Blog and verification
+
+From Inventory, import a personal Markdown file (UTF-8, up to 64 KB). Review and trim it locally before submitting up to 2,000 characters. A profile.md, fleet.md or SKILL.md preselects the corresponding category. Review the scope and approve separately. A finished job can also propose a note. Use Start draft on a current approved item to copy it into a personal draft, or download Markdown. No folder sync or automatic publishing. Keep company material and credentials out of Web.
 
 Writing and local drafts work without GitHub. The optional editorial integration expects a private repository on main with the supported content/posts Markdown layout. Set `WORKSPACE_BLOG_REPO` to owner/repository and optionally `WORKSPACE_BLOG_URL` to an HTTPS origin. Use GitHub CLI authentication locally or a repository-scoped GH_TOKEN on Web. Review the exact manuscript before submitting a draft PR. Preview builds may be public.
 

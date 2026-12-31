@@ -1,6 +1,7 @@
 """Outbound worker for a personal PC or dedicated VM. Never accepts shell commands."""
 import argparse
 import contextlib
+import fcntl
 from http.client import HTTPSConnection, HTTPException
 import json
 import os
@@ -97,8 +98,9 @@ def receive(raw, result):
             result["usd"] = event.get("total_cost_usd")
         if text:
             result["output"] = (result["output"] + runner.clean(text) + "\n")[-12000:]
-        if usage and "input_tokens" in usage and "output_tokens" in usage:
-            result["tokens"] = int(usage["input_tokens"]) + int(usage["output_tokens"])
+        if detail := runner.token_usage(usage):
+            result["tokens"] = detail["input"] + detail["output"]
+            result["usage"] = detail
     except (ValueError, AttributeError, KeyError, TypeError):
         return
 
@@ -110,7 +112,7 @@ def execute(config, job, beat, result, deadline):
     repo = None if project == "scratch" else Path(config["projects"][project]).expanduser()
     if repo and (not repo.is_absolute() or repo.resolve() != repo or not (repo / ".git").exists()):
         raise ValueError("Invalid local checkout")
-    runner.snapshot(repo, root)
+    runner.snapshot(repo, root, branch=config.get("branches", {}).get(project, "main"))
     agent = job["agent"]
     model = config["models"].get(agent, runner.modes.DEFAULTS[agent])
     if model and not re.fullmatch(r"[a-zA-Z0-9][\w.:/-]{0,99}", model):
@@ -203,7 +205,7 @@ def once(config):
         raise ValueError("Invalid job")
     result = dict(id=job["id"], lease=job["lease"], output="")
     def beat():
-        return send(action="beat", **result)["stop"] is not False
+        return send(action="beat", id=result["id"], lease=result["lease"], output=result["output"])["stop"] is not False
     deadline = time.monotonic() + 60 * job["minutes"]
     try:
         status = (bridge if role == "hub-api" else execute)(config, job, beat, result, deadline)
@@ -213,6 +215,8 @@ def once(config):
         status = "cancelled"
     if not result["output"] and status == "failed":
         result["output"] = "Check worker login, model and project configuration."
+    if job.get("usage_version") != 1:
+        result.pop("usage", None)
     send(action="finish", status=status, **result)
     print(job["id"], status, flush=True)
     return True
@@ -231,6 +235,11 @@ def main():
     setup_keys.origin(config["url"])
     if config["role"] != args.role or not re.fullmatch("[a-zA-Z0-9_-]{43}", config["key"]):
         raise SystemExit("Invalid configuration.")
+    lock = (setup_keys.HOME / (args.role.split("-")[0] + ".lock")).open("a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("Worker already running for this target.") from None
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     while True:
         try:

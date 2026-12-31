@@ -11,7 +11,7 @@ import delivery
 
 
 AGENTS = {"pc": ("codex", "gemini"), "hub": ("claude",)}
-KEY_TEXT = re.compile(r"(?<![\w-])[\w-]{43}(?![\w-])", re.ASCII)
+KEY_TEXT = delivery.KEY_TEXT
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}")
 PUBLIC = "id,target,agent,project,prompt,due,minutes,status,created,updated,output,tokens,usd"
 ACTIVE = "status IN ('running','stopping')"
@@ -65,6 +65,8 @@ def _transaction(db):
             usd REAL, lease TEXT, started INTEGER, seen INTEGER)""")
         db.execute("CREATE TABLE IF NOT EXISTS dispatch_targets "
                    "(target TEXT PRIMARY KEY, projects TEXT, agents TEXT, seen INTEGER)")
+        db.execute("CREATE TABLE IF NOT EXISTS dispatch_usage "
+                   "(job_id TEXT PRIMARY KEY, incoming INTEGER, outgoing INTEGER, cached INTEGER)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_state ON dispatch_jobs(target,status,due)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_started ON dispatch_jobs(started)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_created ON dispatch_jobs(created)")
@@ -94,7 +96,11 @@ def _used(db, now):
 
 
 def _job(row):
-    return dict(zip(PUBLIC.split(","), row))
+    fields = PUBLIC.split(",")
+    job = dict(zip(fields, row))
+    if len(row) > len(fields) and row[-3] is not None:
+        job["usage"] = dict(input=row[-3], output=row[-2], cached=row[-1])
+    return job
 
 
 def _create(db, p, enabled, now):
@@ -148,8 +154,9 @@ def request(db, payload, enabled):
         for target, projects, agents, seen in db.execute("SELECT * FROM dispatch_targets"):
             targets[target].update(projects=json.loads(projects), agents=json.loads(agents),
                                    online=seen > now - TTL)
-        jobs = db.execute(f"SELECT {PUBLIC} FROM dispatch_jobs "
-                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,rowid DESC LIMIT 50")
+        jobs = db.execute(f"SELECT {PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
+                          "LEFT JOIN dispatch_usage ON job_id=id "
+                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50")
         return dict(jobs=[_job(row) for row in jobs], targets=targets,
                     budget=dict(used=_used(db, now), limit=_limit()))
 
@@ -182,7 +189,7 @@ def _claim(db, target, p, now):
     db.execute("UPDATE dispatch_jobs SET status='running', lease=?, started=?, seen=?, "
                "updated=? WHERE id=?", (lease, now, now, now, row[0]))
     job = _job(db.execute(f"SELECT {PUBLIC} FROM dispatch_jobs WHERE id=?", (row[0],)).fetchone())
-    return {"job": dict(job, lease=lease)}
+    return {"job": dict(job, lease=lease, usage_version=1)}
 
 
 def worker(db, target, payload):
@@ -195,7 +202,7 @@ def worker(db, target, payload):
             return _claim(db, target, payload, now)
         _require(action in ("beat", "finish"), "Invalid worker action.")
         fields = {"action", "id", "lease", "output", "tokens", "usd"}
-        _fields(payload, fields | ({"status"} if action == "finish" else set()))
+        _fields(payload, fields | ({"status", "usage"} if action == "finish" else set()))
         key, lease = _id(payload), payload.get("lease")
         _require(_match(lease, r"sk-[0-9a-f]{64}"), "Invalid worker lease.")
         row = db.execute("SELECT lease,status FROM dispatch_jobs WHERE id=? AND target=?",
@@ -222,6 +229,14 @@ def worker(db, target, payload):
         if status not in ("running", "stopping"):
             _require(action == "beat" or status == "lost" or status == updates["status"], "Job already finished.")
             return {"stop": True}
+        if "usage" in payload:
+            detail = payload["usage"]
+            _fields(detail, {"input", "output", "cached"})
+            incoming, outgoing, cached = (detail.get(k) for k in ("input", "output", "cached"))
+            _require(all(type(n) is int and n >= 0 for n in (incoming, outgoing))
+                     and incoming + outgoing == updates.get("tokens")
+                     and (cached is None or type(cached) is int and 0 <= cached <= incoming), "Invalid token breakdown.")
+            db.execute("INSERT INTO dispatch_usage VALUES (?,?,?,?)", (key, incoming, outgoing, cached))
         updates.update(updated=now, seen=now)
         assignments = ",".join(column + "=?" for column in updates)
         db.execute(f"UPDATE dispatch_jobs SET {assignments} WHERE id=?", (*updates.values(), key))

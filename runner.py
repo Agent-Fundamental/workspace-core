@@ -67,7 +67,7 @@ def projects():
     return paths
 
 
-def snapshot(repo, root, target=None):
+def snapshot(repo, root, target=None, *, branch="main"):
     if target and not ticket.valid_target(target):
         raise ValueError("Tệp nằm ngoài phạm vi cho phép.")
     base = ""
@@ -85,7 +85,7 @@ def snapshot(repo, root, target=None):
             env = ticket.work_environment(PROFILE / "cli") if ORG else None
             return subprocess.check_output(["git", "-C", repo, *args], env=env, stderr=subprocess.DEVNULL, timeout=10)
 
-        base = git("rev-parse", "--verify", "HEAD" if ORG else "refs/remotes/origin/main").decode().strip()
+        base = git("rev-parse", "--verify", "HEAD" if ORG else "refs/remotes/origin/" + branch).decode().strip()
         tree = git("ls-tree", "-rlz", base, *(["--", target] if target else []))
         total = count = 0
         for entry in tree.split(b"\0"):
@@ -253,7 +253,7 @@ def command(job, context=""):
         data = {k: job[k] for k in ("base", "target", "criteria", "agent", "plan")}
         return ticket.python_script(Path(ticket.__file__).resolve()), json.dumps(
             dict(data, org=ORG, prompt=job["events"][0]["text"], context=context))
-    prompt = "[WORKER] Stay in the current copy only. No network actions, publishing, secrets or persistent settings. "
+    prompt = "[WORKER] Stay in this copy. No delegation, network, publishing, secrets or persistent settings. "
     if job["agent"] != "codex":
         prompt += "Review and suggest only. Do not edit files. "
     history = "\n".join(e["kind"] + ": " + e["text"] for e in job["events"][:-1]
@@ -269,6 +269,10 @@ def command(job, context=""):
     if job["agent"] == "codex":
         profile = ["-p", "worker"] if (Path.home() / ".codex/worker.config.toml").is_file() else []
         return ["codex", "exec", *profile, "--ignore-user-config", *(["-m", model] if model else []), "--json", "--ephemeral", "--skip-git-repo-check",
+                "-c", "features.apps=false", "-c", "features.plugins=false", "-c", "features.multi_agent=false",
+                "-c", "features.omit_skill_descriptions=true",
+                "-c", "features.image_generation=false", "-c", 'web_search="disabled"',
+                *([] if profile else ["-c", 'model_reasoning_effort="medium"']),
                 "-c", 'permissions.desk={filesystem={":minimal"="read",":workspace_roots"="write"},network={enabled=false}}',
                 "-c", "model_auto_compact_token_limit=150000", "-c", 'default_permissions="desk"', "-c", 'approval_policy="never"', "-"], prompt
     return ["agy", "--mode", "plan", "--disable-slash-commands", "--model", model, "--sandbox", "--input-format", "stream-json",
@@ -276,9 +280,35 @@ def command(job, context=""):
                 {"event": "user", "message": {"role": "user", "content": prompt}}) + "\n"
 
 
+def token_usage(counts):
+    if not isinstance(counts, dict):
+        return
+    incoming, outgoing = counts.get("input_tokens"), counts.get("output_tokens")
+    if not all(type(n) is int and n >= 0 for n in (incoming, outgoing)):
+        return
+    cached = counts.get("cached_input_tokens", counts.get("cache_read_tokens"))
+    if ("cache_read_tokens" in counts and type(cached) is int and cached > 0
+            and counts.get("total_tokens") == incoming + cached + outgoing):
+        incoming += cached
+    if "cache_read_input_tokens" in counts or "cache_creation_input_tokens" in counts:
+        # Claude reports cache reads and writes outside input_tokens.
+        cached, written = counts.get("cache_read_input_tokens", 0), counts.get("cache_creation_input_tokens", 0)
+        if not all(type(n) is int and n >= 0 for n in (cached, written)):
+            return
+        incoming += cached + written
+    if incoming + outgoing >= 2**63:
+        return
+    if type(cached) is not int or not 0 <= cached <= incoming:
+        cached = None
+    return dict(input=incoming, output=outgoing, cached=cached)
+
+
 def usage(job, counts):
-    if counts and all(isinstance(counts.get(k), int) for k in ("input_tokens", "output_tokens")):
-        event(job, "status", f"Token lượt này · {counts['input_tokens']:,} vào · {counts['output_tokens']:,} ra")
+    if detail := token_usage(counts):
+        label = f"Token lượt này · {detail['input']:,} vào · {detail['output']:,} ra"
+        if detail["cached"] is not None:
+            label += f" · {detail['cached']:,} đầu vào từ cache"
+        event(job, "status", label)
 
 
 def receive(job, message):
