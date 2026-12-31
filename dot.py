@@ -1,4 +1,5 @@
 """Owner-paired access to one personal project."""
+from copy import deepcopy
 import hashlib
 import hmac
 import json
@@ -110,6 +111,8 @@ class Access:
         with dispatch._transaction(db) as timestamp:
             now = time.monotonic()
             session = self.session(db, now)
+            if session is self.active and session:
+                session = deepcopy(session)
             action = data["action"]
             if guest is not None:
                 if not self.matches(session, guest):
@@ -146,7 +149,6 @@ class Access:
                             or routes(snapshot, project).get(auto["agent"], {}).get("target") != "pc"):
                         raise ValueError("Invalid automatic approval")
                 context = inventory.context(root, notes, project)
-                self.used[code] = int(code[:8], 16)
                 session = dict(digest=digest(self.signed(code)), id=secrets.token_hex(16), project=project, notes=notes,
                                persistent=persistent, until=timestamp + (PAIR_LIFETIME if persistent else 1800),
                                expires=now + 1800, proposals=data["proposals"], auto=auto, requests={},
@@ -178,10 +180,9 @@ class Access:
                 dispatch._fields(data, fields | {"slot"} if auto else fields)
                 agent, minutes = data["agent"], data["minutes"]
                 prompt = dispatch._text(data["prompt"], 4000).strip()
-                if not session["proposals"] or agent not in options or not prompt or not (
+                if not session["proposals"] or not prompt or not (
                         type(minutes) is int and 1 <= minutes <= (auto["minutes"] if auto else 60)):
                     raise ValueError("Invalid proposal")
-                target = options[agent]["target"]
                 existing = next((r for r in requests.values() if r["status"] == "pending" and
                                  (r["agent"], r["minutes"], r["prompt"]) == (agent, minutes, prompt)), None)
                 if auto and data["slot"] != session["next"]:
@@ -189,6 +190,9 @@ class Access:
                     if not existing or (existing["agent"], existing["minutes"], existing["prompt"]) != (agent, minutes, prompt):
                         raise ValueError("Stale request")
                 if not existing:
+                    if agent not in options:
+                        raise ValueError("Destination unavailable")
+                    target = options[agent]["target"]
                     if session["used"] >= MAX_PROPOSALS:
                         raise ValueError("Daily limit reached" if session["persistent"] else
                                          "Revoke access and pair again to request more jobs")
@@ -216,11 +220,8 @@ class Access:
                 else:
                     record["status"] = "rejected"
 
-            if action != "read":
-                if session["persistent"]:
-                    db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
-                else:
-                    self.active = session
+            if action != "read" and session["persistent"]:
+                db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
             visible = []
             for record in requests.values():
                 if record["status"] == "approved":
@@ -240,4 +241,8 @@ class Access:
                 state["slot"] = session["next"]
             if guest is None:
                 state["id"] = session["id"]
-            return state
+        if action == "link":
+            self.used[code] = int(code[:8], 16)
+        if not session["persistent"]:
+            self.active = session
+        return state

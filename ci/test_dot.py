@@ -179,6 +179,18 @@ def test_paired_reload_retries_first_read():
         await page.update();
         const jobs = await Promise.all(['one', 'two'].map(prompt => run({agent:'codex', minutes:2, prompt})));
         assert.deepEqual(jobs.map(j => j.id), [1, 2]);
+        const send = page.fetch;
+        const input = {agent:'codex', minutes:2, prompt:'lost'};
+        page.fetch = async (...args) => { await send(...args); throw Error('network'); };
+        await assert.rejects(run(input), /network/);
+        page.fetch = send;
+        await page.update();
+        page.fetch = async (url, options) => {
+          assert.equal(JSON.parse(options.body).slot, 3);
+          return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
+            slot:4, jobs:[{id:3, status:'queued'}], submitted:3})};
+        };
+        assert.equal((await run(input)).id, 3);
         settled = true;
       });
       setImmediate(() => {
@@ -301,6 +313,11 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
         access = dot.Access(db)
         assert request(job) == state
+        dispatch.worker(db, "pc", dict(action="claim", agents=[], projects=[]))
+        assert request(job)["submitted"] == state["submitted"]
+        with pytest.raises(ValueError):
+            request(dict(job, slot=state["slot"], prompt="Unavailable"))
+        dispatch.worker(db, "pc", dict(action="claim", agents=["codex"], projects=["scratch"]))
         with pytest.raises(ValueError):
             request(dict(job, prompt="Changed"))
         for i in range(7):
@@ -316,6 +333,23 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         with pytest.raises(PermissionError):
             request(dict(action="read"))
         assert not request(dict(action="read"), None)
+
+
+def test_short_approval_survives_failed_commit(tmp_path):
+    with closing(sqlite3.connect(":memory:")) as db:
+        access = dot.Access(db)
+        token, code = access.start(None, db)
+        access.request(db, tmp_path, {"pc"}, dict(action="link", **code, project="scratch", proposals=True, notes=[]))
+        proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
+        state = access.request(db, tmp_path, {"pc"}, proposal, token)
+        approve = dict(action="approve", id=state["submitted"])
+        db.set_authorizer(lambda op, arg, *_: sqlite3.SQLITE_DENY if op == sqlite3.SQLITE_TRANSACTION
+                          and arg == "COMMIT" else sqlite3.SQLITE_OK)
+        with pytest.raises(sqlite3.DatabaseError):
+            access.request(db, tmp_path, {"pc"}, approve)
+        db.set_authorizer(None)
+        db.rollback()
+        assert access.request(db, tmp_path, {"pc"}, approve)["jobs"][0]["status"] == "queued"
 
 
 def test_persistent_manual_review_and_rotation(tmp_path, monkeypatch):

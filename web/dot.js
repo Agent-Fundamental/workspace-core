@@ -5,6 +5,7 @@ const form = byId('proposal');
 const error = document.querySelector('[role=alert]');
 const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-form'), propose_job: form};
 let registration, policy, slot;
+const unconfirmed = new Map();
 let timer, active = false, queue = Promise.resolve();
 
 function currentToolManager() {
@@ -25,6 +26,7 @@ function unregisterTools() {
 function clear() {
   active = false;
   policy = slot = undefined;
+  unconfirmed.clear();
   unregisterTools();
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
   byId('view').hidden = true;
@@ -131,7 +133,11 @@ function update(payload = {action: 'read'}, signal, start = false) {
 
 async function request(payload, signal, start) {
   signal?.throwIfAborted();
-  if (payload.action === 'run') payload.slot = slot;
+  const key = payload.action === 'run' && JSON.stringify([payload.agent, payload.minutes, payload.prompt]);
+  if (key) {
+    payload.slot = unconfirmed.get(key) ?? slot;
+    unconfirmed.set(key, payload.slot);
+  }
   clearTimeout(timer);
   try {
     const reply = await fetch(start ? '/dot/start' : '/dot/api', {
@@ -142,6 +148,7 @@ async function request(payload, signal, start) {
     if (!reply.ok) {
       if (reply.status >= 500 || reply.status === 429) throw Error('Temporarily unavailable. Try again shortly.');
       if (reply.status === 400 && ['propose', 'run'].includes(payload.action)) {
+        unconfirmed.delete(key);
         throw Error('Request declined. Refresh to check the policy, jobs and remaining budget.');
       }
       clear();
@@ -187,6 +194,7 @@ async function request(payload, signal, start) {
     form.hidden = !data.remaining || !routes.length;
     if (data.proposals && !data.remaining && !data.persistent) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
     await register(data.proposals);
+    unconfirmed.delete(key);
     return data;
   } finally {
     timer = setTimeout(refresh, active ? 10000 : 4000);
