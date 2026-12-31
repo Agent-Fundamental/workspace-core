@@ -116,6 +116,8 @@ def test_paired_reload_retries_first_read():
         waitForToolsUntil(promise) { ready = promise; }
       };
       const page = {document, toolManager, navigator:{}, AbortController, AbortSignal, clearTimeout, setTimeout() {},
+        TextEncoder, crypto:{subtle:{async digest(_, bytes) {return bytes;}}},
+        sessionStorage:{getItem(k) {return this[k];}, setItem(k,v) {this[k]=v;}, removeItem(k) {delete this[k];}},
         fetch: async path => {
           paths.push(path);
           if (paths.length === 2) return {status:503};

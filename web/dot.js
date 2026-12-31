@@ -5,7 +5,7 @@ const form = byId('proposal');
 const error = document.querySelector('[role=alert]');
 const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-form'), propose_job: form};
 let registration, policy, slot;
-const unconfirmed = new Map();
+const pendingPrefix = 'dot-unconfirmed-';
 let timer, active = false, queue = Promise.resolve();
 
 function currentToolManager() {
@@ -25,8 +25,10 @@ function unregisterTools() {
 
 function clear() {
   active = false;
+  if (policy) {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(pendingPrefix)) sessionStorage.removeItem(key);
+  }
   policy = slot = undefined;
-  unconfirmed.clear();
   unregisterTools();
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
   byId('view').hidden = true;
@@ -133,10 +135,12 @@ function update(payload = {action: 'read'}, signal, start = false) {
 
 async function request(payload, signal, start) {
   signal?.throwIfAborted();
-  const key = payload.action === 'run' && JSON.stringify([payload.agent, payload.minutes, payload.prompt]);
-  if (key) {
-    payload.slot = unconfirmed.get(key) ?? slot;
-    unconfirmed.set(key, payload.slot);
+  let key;
+  if (payload.action === 'run') {
+    const data = new TextEncoder().encode(JSON.stringify([payload.agent, payload.minutes, payload.prompt.trim()]));
+    key = pendingPrefix + new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join('.');
+    payload.slot = sessionStorage.getItem(key) ?? slot;
+    sessionStorage.setItem(key, payload.slot);
   }
   clearTimeout(timer);
   try {
@@ -148,7 +152,7 @@ async function request(payload, signal, start) {
     if (!reply.ok) {
       if (reply.status >= 500 || reply.status === 429) throw Error('Temporarily unavailable. Try again shortly.');
       if (reply.status === 400 && ['propose', 'run'].includes(payload.action)) {
-        unconfirmed.delete(key);
+        if (key) sessionStorage.removeItem(key);
         throw Error('Request declined. Refresh to check the policy, jobs and remaining budget.');
       }
       clear();
@@ -194,8 +198,10 @@ async function request(payload, signal, start) {
     form.hidden = !data.remaining || !routes.length;
     if (data.proposals && !data.remaining && !data.persistent) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
     await register(data.proposals);
-    if (key) signal?.throwIfAborted();
-    unconfirmed.delete(key);
+    if (key) {
+      signal?.throwIfAborted();
+      sessionStorage.removeItem(key);
+    }
     return data;
   } finally {
     timer = setTimeout(refresh, active ? 10000 : 4000);
