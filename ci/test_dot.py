@@ -38,6 +38,8 @@ def test_registration_recovers_after_partial_failure():
         assert.equal(el('proposal').toolname, undefined);
         await page.register(true);
         assert.equal(el('proposal').toolname, 'propose_job');
+        await page.register(false);
+        assert.equal(el('proposal').toolname, undefined);
         const legacy = [];
         let previous;
         page.window.toolManager = {registerTool: async ({name, signal, naturalLanguageProperties}) => {
@@ -62,11 +64,15 @@ def test_registration_recovers_after_partial_failure():
         assert.equal(el('tools').textContent, 'WebMCP ready');
         assert.equal(el('refresh-form').toolname, undefined);
         assert.equal(el('proposal').toolname, undefined);
+        const writable = signal;
+        await page.register(false);
+        assert.equal(writable.aborted, true);
+        assert.deepEqual(calls.slice(4), ['list_jobs', 'read_context']);
         page.clear();
         assert.equal(signal.aborted, true);
         await page.register(false);
         assert.equal(signal.aborted, false);
-        assert.deepEqual(calls.slice(4), ['list_jobs', 'read_context']);
+        assert.deepEqual(calls.slice(6), ['list_jobs', 'read_context']);
       })().catch(e => { console.error(e); process.exitCode = 1; });
     """], check=True, timeout=10)
 
@@ -75,23 +81,24 @@ def test_registration_recovers_after_partial_failure():
 def test_paired_reload_retries_first_read():
     subprocess.run(["node", "-e", """
       const assert = require('node:assert/strict');
-      const paths = [], calls = [];
-      const document = {getElementById: () => ({}), querySelector: () => ({})};
+      const paths = [], tools = [];
+      const el = {elements:{agent:{replaceChildren() {}}}, removeAttribute() {}};
+      const document = {getElementById: () => el, querySelector: () => ({})};
       let ready;
-      const toolManager = {registerTool() {}, waitForToolsUntil(promise) { ready = promise; }};
-      const page = {document, toolManager, navigator:{}, AbortController, clearTimeout, setTimeout: fn => calls.push(fn),
+      const toolManager = {registerTool({name}) { tools.push(name); }, waitForToolsUntil(promise) { ready = promise; }};
+      const page = {document, toolManager, navigator:{}, AbortController, clearTimeout, setTimeout() {},
         fetch: async path => {
           paths.push(path);
-          return paths.length === 1 ? {ok:true, json:async () => ({})} : {status:503};
+          if (paths.length === 2) return {status:503};
+          return {ok:true, json:async () => path === '/dot/start' ? {} : {routes:{}, jobs:[], budget:{}, proposals:false}};
         }};
       page.window = page;
       require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
       let settled = false;
-      ready.then(() => { settled = true; });
+      ready.then(() => { settled = true; assert.deepEqual(tools, ['list_jobs', 'read_context']); });
       setImmediate(() => {
         assert.ok(settled);
-        calls.at(-1)();
-        setImmediate(() => assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']));
+        assert.deepEqual(paths, ['/dot/start', '/dot/api', '/dot/api']);
       });
     """], check=True, timeout=10)
 

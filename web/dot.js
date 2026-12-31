@@ -38,10 +38,11 @@ async function propose({agent, prompt, minutes}) {
 
 async function register(proposals) {
   const manager = currentToolManager();
-  if (manager !== registration?.manager) {
+  if (manager !== registration?.manager || proposals !== registration?.proposals) {
     registration?.controller.abort();
-    registration = manager && {manager, controller: new AbortController(), names: new Set()};
+    registration = manager && {manager, proposals, controller: new AbortController(), names: new Set()};
   }
+  if (!proposals) form.removeAttribute('toolname');
   toolForms.read_context.hidden = !!manager;
   const add = async (name, description, properties, run) => {
     const el = toolForms[name];
@@ -121,6 +122,7 @@ async function request(payload, start) {
       return;
     }
     if (data.code) {
+      if (active) clear();
       byId('status').textContent = 'Enter this code in Work > Dot within 5 minutes. Never enter an owner key here.';
       byId('code').textContent = data.code;
       return data;
@@ -178,5 +180,14 @@ toolForms.list_jobs.onsubmit = event => {
   if (byId('code').textContent) refresh();
   else if (!event.agentInvoked) location.reload();
 };
-const initial = update({}, true).then(data => data || update()).catch(showError);
+async function initialize() {
+  if (await update({}, true)) return;
+  try {
+    await update();
+  } catch (e) {
+    if (!active) throw e;
+    await update();
+  }
+}
+const initial = initialize().catch(showError);
 currentToolManager()?.waitForToolsUntil?.(initial);
