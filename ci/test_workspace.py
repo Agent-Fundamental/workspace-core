@@ -231,6 +231,19 @@ def test_linux_codex_binary_only(tmp_path, monkeypatch):
         policy = tomllib.loads(worker.runner.codex_permissions())["permissions"]["desk"]
         assert policy["filesystem"] == {":minimal": "read", ":workspace_roots": "write", str(binary): "read"}
         assert not policy["network"]["enabled"]
+    cli.unlink()
+    cli.write_text('#!/bin/sh\nexec node "$basedir/@openai/codex/bin/codex.js" "$@"\n')
+    link = package / "node_modules/@openai/codex-linux-x64"
+    target = cli.parent / ".pnpm/codex-linux-x64@1.0.0"
+    target.parent.mkdir()
+    link.rename(target)
+    link.symlink_to(target, target_is_directory=True)
+    assert str(bundled.resolve()) in worker.runner.codex_permissions()
+    def denied(*args, **kwargs):
+        raise PermissionError
+    monkeypatch.setattr(type(cli), "open", denied)
+    policy = tomllib.loads(worker.runner.codex_permissions())["permissions"]["desk"]
+    assert policy["filesystem"] == {":minimal": "read", ":workspace_roots": "write"}
 
 
 def test_pc_setup(tmp_path, monkeypatch):
