@@ -20,20 +20,40 @@ import inventory
 def test_registration_recovers_after_partial_failure():
     subprocess.run(["node", "-e", """
       const assert = require('node:assert/strict');
-      const calls = [], element = {};
-      const document = {getElementById: () => element, querySelector: () => element,
-        modelContext: {registerTool: async ({name}) => {
-          calls.push(name);
-          if (calls.length === 2) throw Error('temporary');
-        }}};
-      const page = {document, window:{}, navigator:{}, fetch: () => new Promise(() => {}), clearTimeout};
+      const calls = [], elements = {};
+      const el = id => elements[id] ??= {
+        hasAttribute(key) { return key in this; },
+        setAttribute(key, value) { this[key] = value; },
+        removeAttribute(key) { delete this[key]; },
+        reset() {}
+      };
+      const document = {getElementById: el, querySelector: el};
+      const page = {document, window:{}, navigator:{}, AbortController, fetch: () => new Promise(() => {}), clearTimeout};
       require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
       (async () => {
+        assert.equal(el('refresh-form').toolname, undefined);
+        await page.register(false);
+        assert.equal(el('refresh-form').toolname, 'list_jobs');
+        assert.equal(el('notes-form').toolname, 'read_context');
+        assert.equal(el('proposal').toolname, undefined);
+        await page.register(true);
+        assert.equal(el('proposal').toolname, 'propose_job');
+        let signal;
+        document.modelContext = {registerTool: async ({name, annotations}, options) => {
+          signal = options.signal;
+          assert.equal(annotations.readOnlyHint, name !== 'propose_job');
+          calls.push(name);
+          if (calls.length === 2) throw Error('temporary');
+        }};
         await page.register(true);
         await page.register(true);
         await page.register(true);
         assert.deepEqual(calls, ['list_jobs', 'read_context', 'read_context', 'propose_job']);
-        assert.equal(element.textContent, 'WebMCP ready');
+        assert.equal(el('tools').textContent, 'WebMCP ready');
+        assert.equal(el('refresh-form').toolname, undefined);
+        assert.equal(el('proposal').toolname, undefined);
+        page.clear();
+        assert.equal(signal.aborted, true);
       })().catch(e => { console.error(e); process.exitCode = 1; });
     """], check=True, timeout=10)
 
@@ -44,7 +64,7 @@ def test_paired_reload_retries_first_read():
       const assert = require('node:assert/strict');
       const paths = [], calls = [];
       const document = {getElementById: () => ({}), querySelector: () => ({})};
-      const page = {document, window:{}, navigator:{}, clearTimeout, setTimeout: fn => calls.push(fn),
+      const page = {document, window:{}, navigator:{}, AbortController, clearTimeout, setTimeout: fn => calls.push(fn),
         fetch: async path => {
           paths.push(path);
           return paths.length === 1 ? {ok:true, json:async () => ({})} : {status:503};
