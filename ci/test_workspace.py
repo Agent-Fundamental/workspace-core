@@ -38,7 +38,9 @@ def test_large_wallpaper_in_chrome(tmp_path):
     html = html.replace("<head>", """<head><script>
       document.documentElement.setAttribute('data-web', '');
       window.fetch = async () => ({ok: true, json: async () => ({
-        jobs: [], targets: {}, budget: {used:0, limit:120}, items: []
+        jobs: [], targets: {pc: {enabled:true, online:true, projects:['scratch'], agents:['codex']},
+                            hub: {enabled:false, online:false, projects:['scratch'], agents:['claude']}},
+        budget: {used:0, limit:120}, items: [], projects:['scratch']
       })});
     </script>""")
     page = tmp_path / "appearance.html"
@@ -47,7 +49,9 @@ def test_large_wallpaper_in_chrome(tmp_path):
         const data = 'data:image/png;base64,' + 'A'.repeat(4500000);
         applyAppearance({lang:'en', wallpaper:data});
         const hasImage = selector => getComputedStyle(document.querySelector(selector)).backgroundImage.includes(data);
-        const ok = document.querySelector('#remote-view form') && hasImage('#wallpaper') && hasImage('.swatch');
+        const ok = document.querySelector('#remote-view .rq-budget')?.textContent.includes('0 / 120')
+          && document.querySelector('#remote-view select')?.value === 'pc'
+          && hasImage('#wallpaper') && hasImage('.swatch');
         showImage('wallpaper', '');
         if (ok && !hasImage('#wallpaper') && !hasImage('.swatch')) document.title = 'wallpaper passed';
       });
@@ -93,6 +97,10 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             payload = dict(JOB, notes=[ident])
             assert (await user.post("/api/jobs", json=payload)).status_code == 400
             assert (await user.post("/api/inventory", json=dict(action="approve", id=ident, rev=1))).is_success
+            assert (await user.post("/api/jobs", json=payload)).is_success
+            with closing(desk.connect()) as db:
+                assert db.execute("DELETE FROM dispatch_notes WHERE job_id=?", (payload["id"],)).rowcount == 1
+                db.commit()
             assert (await user.post("/api/jobs", json=payload)).is_success
             assert (await user.post("/api/inventory", json=dict(action="retire", id=ident, rev=2))).is_success
             retry = await user.post("/api/jobs", json=payload)
