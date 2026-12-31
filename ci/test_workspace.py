@@ -174,7 +174,7 @@ def test_ticket_rejects_bare_key_before_publication(tmp_path, monkeypatch):
 @pytest.mark.parametrize("stop", [True, False])
 def test_snapshot_renews_lease_and_checks_deadline(tmp_path, monkeypatch, stop):
     monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(worker, "refresh", lambda repo, project, branch, check: branch)
     beats, now = [], [1]
     monkeypatch.setattr(worker.time, "monotonic", lambda: now[0])
     def beat():
@@ -187,6 +187,60 @@ def test_snapshot_renews_lease_and_checks_deadline(tmp_path, monkeypatch, stop):
     job = dict(JOB, project="example")
     assert worker.execute(dict(projects={"example": str(tmp_path)}), job, beat, {}, 10) == "cancelled"
     assert beats == [1, 6]
+
+
+@pytest.mark.parametrize("managed", [True, False])
+def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
+    home = tmp_path.resolve()
+    monkeypatch.setenv("HOME", str(home))
+    upstream = home / "upstream"
+    repo = setup_pc.public_path("workspace") if managed else home / "custom"
+    branch = "main" if managed else "review"
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+    git("init", "-q", "-b", branch, upstream)
+    def commit(text):
+        (upstream / "version.md").write_text(text)
+        git("-C", upstream, "add", "version.md")
+        git("-C", upstream, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", text)
+        return git("-C", upstream, "rev-parse", "HEAD")
+    original = commit("old")
+    git("clone", "-q", upstream.as_uri(), repo)
+    monkeypatch.setattr(setup_pc, "public_url", lambda name: upstream.as_uri())
+    (repo / "version.md").write_text("local edit")
+    config = dict(projects={"workspace": str(repo)}, models={},
+                  branches={"workspace": "feat/workspace-core" if managed else branch})
+    monkeypatch.setattr(worker.runner, "MODELS", {})
+    read_version = """printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\\n' "$(cat version.md)" """
+    monkeypatch.setattr(worker.runner, "command", lambda job: (["sh", "-c", read_version], ""))
+
+    def run(index):
+        result = {"output": ""}
+        status = worker.execute(config, dict(JOB, project="workspace", id=f"{index:032x}"),
+                                lambda: False, result, time.monotonic() + 30)
+        return status, result["output"]
+
+    for index in (1, 2):
+        new = commit(f"update {index}")
+        assert run(index) == ("done", f"update {index}\n\nSnapshot {new[:12]}")
+        assert git("-C", repo, "rev-parse", "HEAD") == original
+        assert (repo / "version.md").read_text() == "local edit"
+    upstream.rename(home / "offline")
+    status, output = run(3)
+    assert status == "failed" and "refresh failed" in output and str(home) not in output
+    assert not (home / ".local/share/workspace-worker" / f"{3:032x}" / "files").exists()
+    if managed:
+        git("-C", repo, "remote", "set-url", "origin", (home / "offline").as_uri())
+        assert run(4)[0] == "failed"
+
+
+def test_pc_cancel_during_fetch(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(setup_pc, "project_fetch", lambda *args: ("main", ["sleep", "30"]))
+    monkeypatch.setattr(worker.runner, "snapshot", lambda *a, **kw: pytest.fail("Unexpected snapshot"))
+    config = dict(projects={"example": str(tmp_path)})
+    assert worker.execute(config, dict(JOB, project="example"), lambda: False, {},
+                          time.monotonic() + 0.5) == "cancelled"
 
 
 def test_codex_usage_counts_all_turns():

@@ -17,6 +17,7 @@ import time
 import dispatch
 import runner
 import setup_keys
+import setup_pc
 
 
 def call(host, token, path, payload=None):
@@ -154,13 +155,34 @@ def receive(raw, result):
         return
 
 
+def refresh(repo, project, branch, checkpoint):
+    branch, cmd = setup_pc.project_fetch(repo, project, branch)
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
+               GIT_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
+    checkpoint()
+    with subprocess.Popen(cmd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+        try:
+            while proc.poll() is None:
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    checkpoint()
+        finally:
+            if proc.returncode is None:
+                runner.notify_group(proc, signal.SIGKILL)
+    checkpoint()
+    if proc.returncode:
+        raise ValueError("Fetch failed")
+    return branch
+
+
 def execute(config, job, beat, result, deadline):
     root = Path.home() / ".local/share/workspace-worker" / job["id"]
     root.mkdir(mode=0o700, parents=True)
     project = job["project"]
     repo = None if project == "scratch" else Path(config["projects"][project]).expanduser()
-    if repo and (not repo.is_absolute() or repo.resolve() != repo or not (repo / ".git").exists()):
-        raise ValueError("Invalid local checkout")
+    branch = config.get("branches", {}).get(project, "main")
     next_update = 0
     class Stopped(Exception):
         pass
@@ -175,7 +197,13 @@ def execute(config, job, beat, result, deadline):
             next_update = time.monotonic() + 4
     try:
         checkpoint()
-        runner.snapshot(repo, root, branch=config.get("branches", {}).get(project, "main"), checkpoint=checkpoint)
+        if repo:
+            try:
+                branch = refresh(repo, project, branch, checkpoint)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                result["output"] = "Project refresh failed. Check the PC network, origin and branch. No agent started."
+                return "failed"
+        base = runner.snapshot(repo, root, branch=branch, checkpoint=checkpoint)
     except Stopped:
         return "cancelled"
     agent = job["agent"]
@@ -218,6 +246,8 @@ def execute(config, job, beat, result, deadline):
                         receive(pending, result)
                     if proc.wait(timeout=3) or not result["output"]:
                         return "failed"
+                    if base:
+                        result["output"] = (result["output"].rstrip() + "\n\nSnapshot " + base[:12])[-12000:]
                     return "done"
                 pending += chunk
                 if len(pending) > 2_000_000:

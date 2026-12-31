@@ -40,30 +40,50 @@ def register(config, name, repo, branch="main"):
     config.setdefault("branches", {})[name] = branch
 
 
+def public_path(name):
+    return Path.home() / ".local/share/workspace-worker/projects" / name
+
+
+def public_url(name):
+    return "https://github.com/Agent-Fundamental/" + ticket.REPOS[name] + ".git"
+
+
+def project_fetch(repo, name, branch):
+    if repo.resolve() != repo or (repo / ".git").is_symlink() or not (repo / ".git").is_dir():
+        raise ValueError("Invalid project directory.")
+    git = ["git", "-C", repo]
+    origin = subprocess.check_output([*git, "remote", "get-url", "origin"], stderr=subprocess.DEVNULL, timeout=5)
+    managed = name in ticket.REPOS and repo == public_path(name)
+    if managed:
+        if origin.strip() != public_url(name).encode():
+            raise ValueError("Unexpected project origin.")
+        # Older PC installations tracked a temporary feature branch before the first release.
+        if name == "workspace" and branch == "feat/workspace-core":
+            branch = "main"
+    subprocess.run([*git, "check-ref-format", "refs/heads/" + branch], check=True, timeout=5,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cmd = [*git, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap="]
+    if managed:
+        cmd.append("--depth=1")
+    return branch, [*cmd, "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"]
+
+
 def public_project(config, name):
-    repo = Path.home() / ".local/share/workspace-worker/projects" / name
+    repo = public_path(name)
     if name in config["projects"] and config["projects"][name] != str(repo):
-        print(name, "already mapped to a custom checkout. Keeping that mapping. Fetch updates there.")
+        print(name, "already mapped to a custom checkout. Keeping that mapping.")
         return
     if repo.resolve() != repo:
         raise ValueError("Use a private location without symlinks.")
-    url = "https://github.com/Agent-Fundamental/" + ticket.REPOS[name] + ".git"
+    url = public_url(name)
     if not repo.exists():
         repo.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         subprocess.run(["git", "clone", "--no-checkout", "--depth=1", "--branch", "main", url, repo], check=True)
-    git = ["git", "-C", repo]
-    if (repo / ".git").is_symlink() or not (repo / ".git").is_dir() or subprocess.check_output(
-            [*git, "remote", "get-url", "origin"], text=True).strip() != url:
-        raise ValueError("Unexpected project origin.")
-    def fetch(branch):
-        subprocess.run([*git, "fetch", "--depth=1", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], check=True)
-    branch = "main"
-    fetch(branch)
-    if name == "workspace" and not subprocess.check_output([*git, "ls-tree", "origin/main", "worker.py"]):
-        branch = "feat/workspace-core"
-        fetch(branch)
+    branch, cmd = project_fetch(repo, name, "main")
+    subprocess.run(cmd, check=True)
     register(config, name, repo, branch)
-    print(name, "origin/" + branch, subprocess.check_output([*git, "rev-parse", "--short", "origin/" + branch], text=True).strip())
+    print(name, "origin/" + branch, subprocess.check_output(
+        ["git", "-C", repo, "rev-parse", "--short", "origin/" + branch], text=True).strip())
 
 
 def startup(enable):
