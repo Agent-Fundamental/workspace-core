@@ -119,7 +119,16 @@ def bridge(config, job, beat, result, deadline):
                 result["output"] += "\nNo prompt sent. Check the empty session in CC Hub."
 
 
-def receive(raw, result):
+def safe_output(text, config):
+    if "\0" in text:
+        return "[redacted]"
+    for key in ("key", "hub_token"):
+        if config.get(key):
+            text = text.replace(config[key], "[redacted]")
+    return dispatch.KEY_TEXT.sub("[redacted]", runner.clean(text))
+
+
+def receive(raw, result, config=None):
     try:
         event = json.loads(raw)
         msg = event.get("item") or {}
@@ -140,7 +149,7 @@ def receive(raw, result):
             text, usage = event["result"], event.get("usage")
             result["usd"] = event.get("total_cost_usd")
         if text:
-            result["output"] = (result["output"] + runner.clean(text) + "\n")[-12000:]
+            result["output"] = (result["output"] + safe_output(text, config or {}) + "\n")[-12000:]
         if detail := runner.token_usage(usage):
             if event.get("type") == "turn.completed" and "usage" in result:
                 previous = result["usage"]
@@ -155,7 +164,7 @@ def receive(raw, result):
         return
 
 
-def refresh(repo, project, branch, checkpoint):
+def refresh(repo, project, branch, checkpoint, deadline):
     branch, cmd = setup_pc.project_fetch(repo, project, branch)
     # One PC worker holds pc.lock. Other fetches can move origin while we prepare the copy.
     ref = "refs/workspace-worker/snapshot"
@@ -166,18 +175,18 @@ def refresh(repo, project, branch, checkpoint):
     with subprocess.Popen(cmd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
         try:
-            while proc.poll() is None:
-                try:
-                    proc.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    checkpoint()
+            with subprocess.Popen([sys.executable, "-ISB", "-c", runner.GUARD, str(proc.pid), str(deadline), "git"],
+                                  stdin=subprocess.PIPE, env={}) as guard:
+                while proc.poll() is None:
+                    if guard.poll() is not None:
+                        raise ValueError("Fetch guard stopped")
+                    try:
+                        proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        checkpoint()
         finally:
-            if proc.returncode is None:
-                runner.notify_group(proc, signal.SIGTERM)
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    runner.notify_group(proc, signal.SIGKILL)
+            if proc.poll() is None:
+                runner.notify_group(proc, signal.SIGKILL)
     checkpoint()
     if proc.returncode:
         raise ValueError("Fetch failed")
@@ -207,7 +216,7 @@ def execute(config, job, beat, result, deadline):
         if repo:
             try:
                 branch = config.get("branches", {}).get(project, "main")
-                ref = refresh(repo, project, branch, checkpoint)
+                ref = refresh(repo, project, branch, checkpoint, deadline)
             except (OSError, ValueError, subprocess.SubprocessError):
                 result["output"] = "Project refresh failed. Check the PC network, origin and branch. No agent started."
                 return "failed"
@@ -251,11 +260,11 @@ def execute(config, job, beat, result, deadline):
                 chunk = os.read(proc.stdout.fileno(), 65536)
                 if not chunk:
                     if pending:
-                        receive(pending, result)
+                        receive(pending, result, config)
                     if proc.wait(timeout=3) or not result["output"]:
                         return "failed"
                     if base:
-                        result["output"] = (result["output"].rstrip() + "\n\nSnapshot " + base[:12])[-12000:]
+                        result["output"] = result["output"].rstrip() + "\n\nSnapshot " + base[:12]
                     return "done"
                 pending += chunk
                 if len(pending) > 2_000_000:
@@ -263,7 +272,7 @@ def execute(config, job, beat, result, deadline):
                 lines = pending.split(b"\n")
                 pending = lines.pop()
                 for line in lines:
-                    receive(line, result)
+                    receive(line, result, config)
             return "cancelled"
         finally:
             if guard is not None:
@@ -286,11 +295,7 @@ def once(config):
     projects = ["scratch"] + (list(config["projects"]) if role == "pc" else [])
     def send(**payload):
         if "output" in payload:
-            output = "[redacted]" if "\0" in payload["output"] else payload["output"]
-            for key in ("key", "hub_token"):
-                if config.get(key):
-                    output = output.replace(config[key], "[redacted]")
-            payload["output"] = dispatch.KEY_TEXT.sub("[redacted]", runner.clean(output))[-12000:]
+            payload["output"] = safe_output(payload["output"], config)[-12000:]
         retries = 3 if payload["action"] == "finish" else 0
         for attempt in range(retries + 1):
             try:

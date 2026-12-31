@@ -174,7 +174,7 @@ def test_ticket_rejects_bare_key_before_publication(tmp_path, monkeypatch):
 @pytest.mark.parametrize("stop", [True, False])
 def test_snapshot_renews_lease_and_checks_deadline(tmp_path, monkeypatch, stop):
     monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(worker, "refresh", lambda repo, project, branch, check: branch)
+    monkeypatch.setattr(worker, "refresh", lambda *args: "refs/workspace-worker/snapshot")
     beats, now = [], [1]
     monkeypatch.setattr(worker.time, "monotonic", lambda: now[0])
     def beat():
@@ -259,6 +259,14 @@ time.sleep(30)
     assert worker.execute(config, dict(JOB, project="example"), lambda: False, {},
                           time.monotonic() + 0.5) == "cancelled"
     assert marker.exists()
+
+
+def test_pc_redacts_before_output_limit():
+    result = {"output": ""}
+    key = secrets.token_urlsafe(32)
+    event = dict(type="item.completed", item=dict(type="agent_message", text=key + " " * 11970 + "ok"))
+    worker.receive(json.dumps(event), result, {"key": key})
+    assert key[-12:] not in result["output"] and result["output"].endswith("ok\n")
 
 
 def test_codex_usage_counts_all_turns():

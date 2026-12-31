@@ -401,6 +401,9 @@ import os, select, signal, sys, time
 timeout = max(0, float(sys.argv[2]) - time.monotonic()) if len(sys.argv) > 2 else None
 select.select([sys.stdin], [], [], timeout)
 try:
+    if sys.argv[3:] == ["git"]:
+        os.killpg(int(sys.argv[1]), signal.SIGTERM)
+        time.sleep(2)
     os.killpg(int(sys.argv[1]), signal.SIGKILL)
 except ProcessLookupError:
     pass
