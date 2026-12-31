@@ -185,7 +185,8 @@ def test_pc_setup(tmp_path, monkeypatch):
     folder = tmp_path.resolve()
     monkeypatch.setattr(setup_pc.setup_keys, "HOME", folder)
     path = folder / "pc.json"
-    settings = dict(role="pc", key=secrets.token_urlsafe(32), url="https://desk.example.org", projects={}, models={})
+    settings = dict(role="pc", key=secrets.token_urlsafe(32), url="https://desk.example.org",
+                    projects={"workspace": str(folder / "custom")}, models={})
     path.write_text(json.dumps(settings))
     path.chmod(0o600)
     monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
@@ -198,7 +199,7 @@ def test_pc_setup(tmp_path, monkeypatch):
         assert argv[0] == "powershell.exe" and kwargs["check"]
         scripts.append(argv[-1])
     monkeypatch.setattr(subprocess, "run", simulate)
-    monkeypatch.setattr(sys, "argv", ["setup_pc.py", "--startup", "on"])
+    monkeypatch.setattr(sys, "argv", ["setup_pc.py", "--add", "workspace", "--startup", "on"])
     previous = os.umask(0o077)
     try:
         setup_pc.main()
@@ -210,6 +211,27 @@ def test_pc_setup(tmp_path, monkeypatch):
         assert not launch.exists() and "Remove-Item" in scripts[-1] and json.loads(path.read_text()) == settings
     finally:
         os.umask(previous)
+
+
+def test_project_snapshot_and_draft(tmp_path, monkeypatch):
+    runner = worker.runner
+    monkeypatch.setattr(runner, "ORG", "")
+    key = secrets.token_urlsafe(32)
+    def git(argv, **kwargs):
+        if "rev-parse" in argv:
+            assert argv[-1] == "refs/remotes/origin/example"
+            return b"abc"
+        if "ls-tree" in argv:
+            return b"100644 blob 1 43\tprivate.md\0" + b"100644 blob 2 5\tguide.md\0"
+        return key.encode() if argv[-1] == "1" else b"Hello"
+    monkeypatch.setattr(subprocess, "check_output", git)
+    runner.snapshot(tmp_path, tmp_path, branch="example")
+    assert [p.name for p in (tmp_path / "files").iterdir()] == ["guide.md"]
+    draft = dict(id="c" * 32, rev=1, slug="how-to-run-your-first-personal-worker-on-pc",
+                 title="Guide", summary="", body="Hello", updated="2026-01-01T00:00:00Z", kind="Note")
+    runner.delivery.validate(draft)
+    with pytest.raises(ValueError):
+        runner.delivery.validate(dict(draft, body=key))
 
 
 def test_hub_bridge(monkeypatch):

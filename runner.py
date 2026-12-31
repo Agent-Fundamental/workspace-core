@@ -108,7 +108,8 @@ def snapshot(repo, root, target=None, *, branch="main"):
             if total > 8000000:
                 raise ValueError("Dự án vượt giới hạn bản sao 8 MB.")
             data = git("cat-file", "blob", oid)
-            if b"\0" in data or delivery.PRIVATE.search(data.decode(errors="replace")):
+            text = data.decode(errors="replace")
+            if b"\0" in data or delivery.PRIVATE.search(text) or delivery.KEY_TEXT.search(text):
                 continue
             count += 1
             if count > MAX_FILES:

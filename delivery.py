@@ -56,8 +56,8 @@ def validate(draft, *, exporting=True):
             raise ValueError()
     except (ValueError, TypeError, AttributeError):
         raise ValueError("Invalid article date.") from None
-    text = "\n".join(draft[key] for key in ("slug", "title", "summary", "body"))
-    if exporting and (PRIVATE.search(text) or KEY_TEXT.search(text)):
+    text = "\n".join(draft[key] for key in ("title", "summary", "body"))
+    if exporting and (PRIVATE.search(draft["slug"]) or PRIVATE.search(text) or KEY_TEXT.search(text)):
         raise ValueError("Remove private conversation references, local paths or credentials before exporting.")
     return date.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 

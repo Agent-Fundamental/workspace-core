@@ -1,5 +1,6 @@
 """Manage personal project snapshots and optional Windows sign-in startup from WSL."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,9 @@ def register(config, name, repo, branch="main"):
 
 def public_project(config, name):
     repo = Path.home() / ".local/share/workspace-worker/projects" / name
+    if name in config["projects"] and config["projects"][name] != str(repo):
+        print(name, "already mapped to a custom checkout. Keeping that mapping. Fetch updates there.")
+        return
     if repo.resolve() != repo:
         raise ValueError("Use a private location without symlinks.")
     url = "https://github.com/Agent-Fundamental/" + ticket.REPOS[name] + ".git"
@@ -107,6 +111,14 @@ def main():
     parser.add_argument("--project", metavar="NAME=PATH", action="append", default=[])
     parser.add_argument("--startup", choices=("on", "off"))
     args = parser.parse_args()
+    if not setup_keys.HOME.is_dir() or setup_keys.HOME.resolve() != setup_keys.HOME:
+        raise SystemExit("Run sh install.sh pc first. Use a private folder without symlinks.")
+    with (setup_keys.HOME / "setup.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        configure(args)
+
+
+def configure(args):
     if args.startup == "off":
         startup(False)
         if not args.add and not args.project:
