@@ -177,6 +177,10 @@ def refresh(repo, project, branch, checkpoint, deadline):
     env = dict(runner.pc_git_env(), GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
                GIT_ASKPASS="/bin/false", SSH_ASKPASS="/bin/false", SSH_ASKPASS_REQUIRE="never")
     checkpoint()
+    # A shallow remote can skip a ref update even when Git exits successfully.
+    subprocess.run(["git", "-C", repo, "update-ref", "--no-deref", "-d", ref], check=True, timeout=5,
+                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    checkpoint()
     with subprocess.Popen(cmd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
         try:
@@ -193,7 +197,8 @@ def refresh(repo, project, branch, checkpoint, deadline):
             if proc.poll() is None:
                 runner.notify_group(proc, signal.SIGKILL)
     checkpoint()
-    if proc.returncode:
+    if proc.returncode or subprocess.run(["git", "-C", repo, "show-ref", "--verify", "--quiet", ref],
+                                        env=env, timeout=5, stderr=subprocess.DEVNULL).returncode:
         raise ValueError("Fetch failed")
     return ref
 

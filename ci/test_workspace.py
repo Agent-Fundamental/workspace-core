@@ -240,6 +240,11 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
         assert run(index) == ("done", f"update {index}\n\n> Snapshot {new[:12]}")
         assert git("-C", repo, "rev-parse", "HEAD") == original
         assert (repo / "version.md").read_text() == "local edit"
+    with monkeypatch.context() as skipped:
+        skipped.setattr(setup_pc, "project_fetch", lambda *args: (branch, [sys.executable, "-c", "pass"]))
+        status, output = run(6)
+        assert status == "failed" and "No agent started" in output
+        assert not (home / ".local/share/workspace-worker" / f"{6:032x}" / "files").exists()
     with monkeypatch.context() as restricted:
         policy = home / "policy"
         policy.write_text("[protocol \"file\"]\n\tallow = never\n")
@@ -260,6 +265,7 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
 
 def test_pc_cancel_during_fetch(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
+    subprocess.run(["git", "init", "-q", tmp_path], check=True)
     marker = tmp_path / "stopped"
     script = """import os, signal, sys, time
 from pathlib import Path
