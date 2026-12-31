@@ -251,6 +251,27 @@ def read(key):
     return job
 
 
+def codex_permissions():
+    files = '":minimal"="read",":workspace_roots"="write"'
+    if sys.platform == "linux" and (launcher := shutil.which("codex")):
+        # Bubblewrap re-execs the native CLI. A user install is outside :minimal.
+        binary = Path(launcher).resolve()
+        if binary.name == "codex.js" and binary.parent.name == "bin":
+            package = binary.parent.parent
+            arch = os.uname().machine
+            vendor = Path("vendor") / (arch + "-unknown-linux-musl") / "bin/codex"
+            platform = "codex-linux-" + {"x86_64": "x64", "aarch64": "arm64"}.get(arch, arch)
+            roots = (package / "node_modules/@openai" / platform, package.parent / platform, package)
+            binary = next((root / vendor for root in roots if (root / vendor).is_file()), binary)
+        if (binary.name == "codex" and binary.is_file() and binary.resolve() == binary
+                and not binary.is_relative_to("/usr") and os.access(binary, os.X_OK)
+                and re.fullmatch(r"[/\w.+ @-]+", str(binary))):
+            with binary.open("rb") as stream:
+                if stream.read(4) == b"\x7fELF":
+                    files += f',"{binary}"="read"'
+    return 'permissions.desk={filesystem={' + files + '},network={enabled=false}}'
+
+
 def command(job, context=""):
     if job.get("target"):
         data = {k: job[k] for k in ("base", "target", "criteria", "agent", "plan")}
@@ -276,7 +297,7 @@ def command(job, context=""):
                 "-c", "features.omit_skill_descriptions=true",
                 "-c", "features.image_generation=false", "-c", 'web_search="disabled"',
                 *([] if profile else ["-c", 'model_reasoning_effort="medium"']),
-                "-c", 'permissions.desk={filesystem={":minimal"="read",":workspace_roots"="write"},network={enabled=false}}',
+                "-c", codex_permissions(),
                 "-c", "model_auto_compact_token_limit=150000", "-c", 'default_permissions="desk"', "-c", 'approval_policy="never"', "-"], prompt
     return ["agy", "--mode", "plan", "--disable-slash-commands", "--model", model, "--sandbox", "--input-format", "stream-json",
             "--output-format", "stream-json", "--print", ""], json.dumps(

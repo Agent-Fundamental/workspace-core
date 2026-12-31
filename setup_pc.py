@@ -14,6 +14,7 @@ import tempfile
 
 import delivery
 import modes
+import runner
 import setup_keys
 import ticket
 
@@ -104,6 +105,19 @@ $shortcut.Save()
     print("Windows sign-in startup", "enabled" if enable else "disabled")
 
 
+def check_codex():
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "probe.txt").write_text("ok")
+        try:
+            check = subprocess.run(["codex", "sandbox", "-c", runner.codex_permissions(),
+                                    "-P", "desk", "--", "/bin/cat", "probe.txt"],
+                                   env={k: os.environ[k] for k in ("PATH", "HOME", "LANG", "USER", "TERM") if k in os.environ},
+                                   cwd=folder, capture_output=True, timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return check.returncode == 0 and check.stdout.strip() == b"ok"
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
@@ -141,6 +155,8 @@ def configure(args):
         replace(path, json.dumps(config, indent=2) + "\n")
     if args.startup == "on":
         startup(True)
+        if shutil.which("codex"):
+            print("Codex file check:", "PASS" if check_codex() else "FAILED - check CLI installation before file tasks")
     print("PC projects:", ", ".join(["scratch", *config["projects"]]))
 
 

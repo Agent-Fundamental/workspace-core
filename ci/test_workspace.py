@@ -209,9 +209,34 @@ def test_usage_compatibility():
         assert "usage" not in dispatch.request(db, dict(action="list"), {"pc"})["jobs"][0]
 
 
+def test_linux_codex_binary_only(tmp_path, monkeypatch):
+    import tomllib
+    from types import SimpleNamespace
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(machine="x86_64"))
+    cli = tmp_path.resolve() / "codex"
+    monkeypatch.setattr(shutil, "which", lambda name: str(cli))
+    package = cli.parent / "@openai/codex"
+    script = package / "bin/codex.js"
+    script.parent.mkdir(parents=True)
+    script.touch()
+    bundled = package / "node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+    bundled.parent.mkdir(parents=True)
+    for binary in (cli, bundled):
+        if binary == bundled:
+            cli.unlink()
+            cli.symlink_to(script)
+        binary.write_bytes(b"\x7fELF")
+        binary.chmod(0o700)
+        policy = tomllib.loads(worker.runner.codex_permissions())["permissions"]["desk"]
+        assert policy["filesystem"] == {":minimal": "read", ":workspace_roots": "write", str(binary): "read"}
+        assert not policy["network"]["enabled"]
+
+
 def test_pc_setup(tmp_path, monkeypatch):
     folder = tmp_path.resolve()
     monkeypatch.setattr(setup_pc.setup_keys, "HOME", folder)
+    monkeypatch.setattr(setup_pc, "check_codex", lambda: True)
     path = folder / "pc.json"
     settings = dict(role="pc", key=secrets.token_urlsafe(32), url="https://desk.example.org",
                     projects={"workspace": str(folder / "custom")}, models={})
