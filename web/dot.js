@@ -5,7 +5,7 @@ const form = byId('proposal');
 const error = document.querySelector('[role=alert]');
 const toolForms = {list_jobs: byId('refresh-form'), read_context: byId('notes-form'), propose_job: form};
 let registration, policy;
-let pendingPrefix;
+let pendingPrefix, confirmOnly = false;
 const pendingHere = new Map();
 let timer, active = false, queue = Promise.resolve();
 
@@ -26,6 +26,7 @@ function unregisterTools() {
 
 function clear() {
   active = false;
+  confirmOnly = false;
   policy = undefined;
   unregisterTools();
   for (const el of Object.values(toolForms)) el.removeAttribute('toolname');
@@ -146,7 +147,8 @@ async function register(proposals, retry = true) {
 
 function update(payload = {action: 'read'}, signal, start = false) {
   const previous = queue;
-  const next = previous.then(() => request(payload, signal, start));
+  const retry = confirmOnly;
+  const next = previous.then(() => request(payload, signal, start, retry));
   queue = next.catch(() => {});
   if (!signal) return next;
   return new Promise((resolve, reject) => {
@@ -160,7 +162,7 @@ function update(payload = {action: 'read'}, signal, start = false) {
   });
 }
 
-async function request(payload, signal, start) {
+async function request(payload, signal, start, retry) {
   signal?.throwIfAborted();
   if (payload.action !== 'run') return send(payload, signal, start);
   const data = new TextEncoder().encode(JSON.stringify([payload.agent, payload.minutes, payload.prompt.trim()]));
@@ -172,6 +174,7 @@ async function request(payload, signal, start) {
     signal?.throwIfAborted();
     payload.slot = pendingSlot(key);
     if (payload.slot == null) {
+      if (retry || confirmOnly) throw Error('No matching unconfirmed request. Check Jobs.');
       const latest = await send({action: 'read'}, signal);
       signal?.throwIfAborted();
       if (!policy || prefix !== pendingPrefix) throw Error('Pairing changed. Check Jobs.');
@@ -242,12 +245,12 @@ async function send(payload, signal, start, key) {
       forgetSlot(key, payload.slot);
     }
     const unavailable = !data.remaining || !routes.length;
-    const retryOnly = policy && unavailable && hasPending();
-    if (retryOnly && !routes.length) routes.push(policy.agent);
+    confirmOnly = !!policy && unavailable && hasPending();
+    if (confirmOnly && !routes.length) routes.push(policy.agent);
     agent.replaceChildren(...routes.map(id => new Option(id + (data.routes[id]?.online ? '' : ' (offline)'), id)));
     if (routes.includes(prior)) agent.value = prior;
-    form.hidden = unavailable && !retryOnly;
-    if (retryOnly) byId('send-job').textContent = 'Confirm a prior request';
+    form.hidden = unavailable && !confirmOnly;
+    if (confirmOnly) byId('send-job').textContent = 'Confirm a prior request';
     return data;
   } finally {
     timer = setTimeout(refresh, active ? 10000 : 4000);

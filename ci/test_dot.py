@@ -202,6 +202,11 @@ def test_paired_reload_retries_first_read():
         await page.update();
         assert.equal(form.hidden, false);
         assert.match(el('send-job').textContent, /Confirm/);
+        const saved = Object.keys(page.localStorage).find(k => k.startsWith('dot-unconfirmed-'));
+        page.localStorage.removeItem(saved);
+        page.fetch = send;
+        await assert.rejects(run(input), /No matching unconfirmed/);
+        page.localStorage.setItem(saved, 3);
         page.fetch = async (url, options) => {
           assert.equal(JSON.parse(options.body).slot, 3);
           return {ok:true, json:async () => ({...state, auto:{agent:'codex', minutes:5},
