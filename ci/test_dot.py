@@ -375,6 +375,7 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         access = dot.Access(db)
         assert request(job) == state
         assert request(dict(job, action="confirm")) == state
+        assert request(dict(job, action="confirm", prompt="Other")) == {"not_submitted": True}
         dispatch.worker(db, "pc", dict(action="claim", agents=[], projects=[]))
         assert request(job)["submitted"] == state["submitted"]
         with pytest.raises(ValueError):

@@ -197,6 +197,8 @@ class Access:
                         raise ValueError("Stale request")
                     existing = dispatch.lookup(db, data["slot"])
                     if (existing["agent"], existing["minutes"], existing["prompt"]) != (agent, minutes, prompt):
+                        if action == "confirm":
+                            return {"not_submitted": True}
                         raise ValueError("Stale request")
                 if not existing:
                     if agent not in options:
