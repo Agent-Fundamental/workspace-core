@@ -1,0 +1,228 @@
+"""Durable single-user job queue. Each call uses its caller's SQLite connection."""
+from contextlib import contextmanager
+import json
+import os
+import re
+import secrets
+import sys
+import time
+
+import delivery
+
+
+AGENTS = {"pc": ("codex", "gemini"), "hub": ("claude",)}
+SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}")
+PUBLIC = "id,target,agent,project,prompt,due,minutes,status,created,updated,output,tokens,usd"
+ACTIVE = "status IN ('running','stopping')"
+TTL = 90
+DAY = 86400
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _fields(payload, allowed):
+    _require(isinstance(payload, dict) and payload.keys() <= allowed, "Invalid job fields.")
+
+
+def _match(value, pattern):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def _id(payload):
+    key = payload.get("id")
+    _require(_match(key, r"[0-9a-f]{32}"), "Invalid job ID.")
+    return key
+
+
+def _text(value, limit):
+    _require(isinstance(value, str) and len(value) <= limit and "\0" not in value,
+             "Invalid job text.")
+    value.encode("utf-8")
+    _require(not delivery.PRIVATE.search(value) and not re.search(r"(?<![\w-])[\w-]{43}(?![\w-])", value, re.ASCII), "Job text contains private data.")
+    return value
+
+
+def _limit():
+    limit = int(os.environ.get("WORKSPACE_DAILY_MINUTES", "120"))
+    _require(0 <= limit <= 2**63 - 1, "Invalid daily minutes limit.")
+    return limit
+
+
+@contextmanager
+def _transaction(db):
+    nested = db.in_transaction
+    db.execute("SAVEPOINT dispatch_call" if nested else "BEGIN IMMEDIATE")
+    try:
+        db.execute("""CREATE TABLE IF NOT EXISTS dispatch_jobs (
+            id TEXT PRIMARY KEY, target TEXT NOT NULL, agent TEXT NOT NULL,
+            project TEXT NOT NULL, prompt TEXT NOT NULL, due INTEGER NOT NULL,
+            minutes INTEGER NOT NULL, status TEXT NOT NULL, created INTEGER NOT NULL,
+            updated INTEGER NOT NULL, output TEXT NOT NULL DEFAULT '', tokens INTEGER,
+            usd REAL, lease TEXT, started INTEGER, seen INTEGER)""")
+        db.execute("CREATE TABLE IF NOT EXISTS dispatch_targets "
+                   "(target TEXT PRIMARY KEY, projects TEXT, agents TEXT, seen INTEGER)")
+        db.execute("CREATE INDEX IF NOT EXISTS dispatch_state ON dispatch_jobs(target,status,due)")
+        db.execute("CREATE INDEX IF NOT EXISTS dispatch_started ON dispatch_jobs(started)")
+        db.execute("CREATE INDEX IF NOT EXISTS dispatch_created ON dispatch_jobs(created)")
+        if nested:
+            db.execute("UPDATE dispatch_jobs SET seen=NULL WHERE 0")
+        now = int(time.time())
+        db.execute(f"UPDATE dispatch_jobs SET status='lost', updated=? "
+                   f"WHERE {ACTIVE} AND seen<=?", (now, now - TTL))
+        db.execute("UPDATE dispatch_jobs SET status='stopping', updated=? "
+                   "WHERE status='running' AND started+60*minutes<=?", (now, now))
+        yield now
+    except BaseException:
+        if nested:
+            db.execute("ROLLBACK TO dispatch_call")
+            db.execute("RELEASE dispatch_call")
+        else:
+            db.execute("ROLLBACK")
+        raise
+    else:
+        db.execute("RELEASE dispatch_call" if nested else "COMMIT")
+
+
+def _used(db, now):
+    midnight = now - now % DAY
+    return db.execute("SELECT COALESCE(SUM(minutes),0) FROM dispatch_jobs "
+                      "WHERE started>=? AND started<?", (midnight, midnight + DAY)).fetchone()[0]
+
+
+def _job(row):
+    return dict(zip(PUBLIC.split(","), row))
+
+
+def _create(db, p, enabled, now):
+    _fields(p, {"action", "id", "target", "agent", "project", "prompt", "due", "minutes"})
+    key = _id(p)
+    target, agent = p.get("target"), p.get("agent")
+    _require(isinstance(target, str) and target in AGENTS and agent in AGENTS[target],
+             "Invalid job target or agent.")
+    project = p.get("project", "scratch")
+    _require(_match(project, SLUG) and not delivery.PRIVATE.search(project), "Invalid project.")
+    prompt = _text(p.get("prompt"), 4000)
+    _require(prompt.strip(), "Empty job prompt.")
+    due, minutes = p.get("due"), p.get("minutes")
+    _require(type(due) is int and 0 <= due <= now + 30 * DAY, "Invalid job due time.")
+    _require(type(minutes) is int and 1 <= minutes <= 60, "Invalid job minutes.")
+    args = (target, agent, project, prompt, due, minutes)
+    existing = db.execute("SELECT target,agent,project,prompt,due,minutes FROM dispatch_jobs "
+                          "WHERE id=?", (key,)).fetchone()
+    if existing:
+        _require(tuple(existing) == args, "Job ID already used for a different request.")
+        return
+    _require(target in enabled, "Job target is disabled.")
+    _require(db.execute("SELECT count(*) FROM dispatch_jobs WHERE status IN "
+                        "('queued','running','stopping')").fetchone()[0] < 40, "Queue full.")
+    db.execute("INSERT INTO dispatch_jobs "
+               "(id,target,agent,project,prompt,due,minutes,status,created,updated) "
+               "VALUES (?,?,?,?,?,?,?,'queued',?,?)", (key, *args, now, now))
+
+
+def request(db, payload, enabled):
+    """List, create, or cancel a job and return the current public queue snapshot."""
+    _require(isinstance(payload, dict), "Invalid job request.")
+    action = payload.get("action")
+    with _transaction(db) as now:
+        if action == "create":
+            _create(db, payload, enabled, now)
+        elif action == "cancel":
+            _fields(payload, {"action", "id"})
+            key = _id(payload)
+            _require(db.execute("SELECT 1 FROM dispatch_jobs WHERE id=?", (key,)).fetchone(),
+                     "Unknown job ID.")
+            db.execute("UPDATE dispatch_jobs SET status=CASE status WHEN 'queued' "
+                       "THEN 'cancelled' ELSE 'stopping' END, updated=? "
+                       "WHERE id=? AND status IN ('queued','running')", (now, key))
+        elif action == "list":
+            _fields(payload, {"action"})
+        else:
+            raise ValueError("Invalid job action.")
+        targets = {t: dict(enabled=t in enabled, online=False, projects=["scratch"], agents=list(AGENTS[t]))
+                   for t in AGENTS}
+        for target, projects, agents, seen in db.execute("SELECT * FROM dispatch_targets"):
+            targets[target].update(projects=json.loads(projects), agents=json.loads(agents),
+                                   online=seen > now - TTL)
+        jobs = db.execute(f"SELECT {PUBLIC} FROM dispatch_jobs "
+                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,rowid DESC LIMIT 50")
+        return dict(jobs=[_job(row) for row in jobs], targets=targets,
+                    budget=dict(used=_used(db, now), limit=_limit()))
+
+
+def _claim(db, target, p, now):
+    _fields(p, {"action", "projects", "agents"})
+    projects, agents = p.get("projects"), p.get("agents")
+    _require(isinstance(projects, list) and len(projects) <= 128 and
+             all(_match(s, SLUG) and not delivery.PRIVATE.search(s) for s in projects),
+             "Invalid worker projects.")
+    _require(isinstance(agents, list) and len(agents) <= len(AGENTS[target]) and
+             all(a in AGENTS[target] for a in agents), "Invalid worker agents.")
+    db.execute("INSERT OR REPLACE INTO dispatch_targets VALUES (?,?,?,?)",
+               (target, json.dumps(projects), json.dumps(agents), now))
+    if not projects or not agents:
+        return {"job": None}
+    remaining = _limit() - _used(db, now)
+    project_params = ",".join("?" for _ in projects)
+    agent_params = ",".join("?" for _ in agents)
+    row = db.execute(f"SELECT id FROM dispatch_jobs WHERE target=? AND status='queued' "
+                     f"AND due<=? AND minutes<=? AND project IN ({project_params}) "
+                     f"AND agent IN ({agent_params}) AND NOT EXISTS "
+                     f"(SELECT 1 FROM dispatch_jobs WHERE target=? AND {ACTIVE}) "
+                     "ORDER BY MAX(created,due),rowid LIMIT 1",
+                     (target, now, remaining, *projects, *agents, target)).fetchone()
+    if row is None:
+        return {"job": None}
+    # The prefix also makes an accidentally echoed lease match delivery.PRIVATE.
+    lease = "sk-" + secrets.token_hex(32)
+    db.execute("UPDATE dispatch_jobs SET status='running', lease=?, started=?, seen=?, "
+               "updated=? WHERE id=?", (lease, now, now, now, row[0]))
+    job = _job(db.execute(f"SELECT {PUBLIC} FROM dispatch_jobs WHERE id=?", (row[0],)).fetchone())
+    return {"job": dict(job, lease=lease)}
+
+
+def worker(db, target, payload):
+    """Handle a claim, heartbeat, or finish from an upstream-authenticated target."""
+    _require(isinstance(target, str) and target in AGENTS and isinstance(payload, dict),
+             "Invalid worker request.")
+    action = payload.get("action")
+    with _transaction(db) as now:
+        if action == "claim":
+            return _claim(db, target, payload, now)
+        _require(action in ("beat", "finish"), "Invalid worker action.")
+        fields = {"action", "id", "lease", "output", "tokens", "usd"}
+        _fields(payload, fields | ({"status"} if action == "finish" else set()))
+        key, lease = _id(payload), payload.get("lease")
+        _require(_match(lease, r"sk-[0-9a-f]{64}"), "Invalid worker lease.")
+        row = db.execute("SELECT lease,status FROM dispatch_jobs WHERE id=? AND target=?",
+                         (key, target)).fetchone()
+        _require(row and row[0] and secrets.compare_digest(row[0], lease), "Invalid worker lease.")
+        status = row[1]
+        updates = {}
+        if "output" in payload:
+            updates["output"] = _text(payload["output"], 12000)
+        if "tokens" in payload:
+            tokens = payload["tokens"]
+            _require(tokens is None or type(tokens) is int and 0 <= tokens < 2**63,
+                     "Invalid token count.")
+            updates["tokens"] = tokens
+        if "usd" in payload:
+            usd = payload["usd"]
+            _require(usd is None or type(usd) in (int, float) and
+                     0 <= usd <= sys.float_info.max, "Invalid cost.")
+            updates["usd"] = usd
+        if action == "finish":
+            final = payload.get("status")
+            _require(final in ("done", "failed", "cancelled"), "Invalid finish status.")
+            updates["status"] = final
+        if status not in ("running", "stopping"):
+            _require(action == "beat" or status == "lost" or status == updates["status"], "Job already finished.")
+            return {"stop": True}
+        updates.update(updated=now, seen=now)
+        assignments = ",".join(column + "=?" for column in updates)
+        db.execute(f"UPDATE dispatch_jobs SET {assignments} WHERE id=?", (*updates.values(), key))
+        db.execute("UPDATE dispatch_targets SET seen=? WHERE target=?", (now, target))
+        return {"stop": action == "finish" or status == "stopping"}

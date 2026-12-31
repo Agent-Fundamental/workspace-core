@@ -1,0 +1,8 @@
+version: 1
+scope_default: ["Dockerfile", ".github/workflows/*.yml"]
+params: {}
+rules:
+  - id: X1-no-floating-image-tags
+    desc: Require explicit image tags. Reject latest and missing tags.
+    severity: error
+waivers: {}

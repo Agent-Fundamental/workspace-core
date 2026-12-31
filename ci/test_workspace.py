@@ -1,0 +1,136 @@
+import asyncio
+from contextlib import closing
+import hashlib
+import os
+import secrets
+import sqlite3
+import time
+
+import httpx
+import pytest
+
+import desk
+import dispatch
+import gateway
+import modes
+import worker
+
+
+JOB = dict(action="create", id="a" * 32, target="pc", project="scratch", agent="codex",
+           minutes=2, due=0, prompt="Summarize")
+CLAIM = dict(action="claim", projects=["scratch"], agents=["codex"])
+
+
+def test_web_boundaries_and_restart(tmp_path, monkeypatch):
+    origin = "https://desk.example.org"
+    keys = {role: secrets.token_urlsafe(32) for role in ("owner", "hub", "pc")}
+    for k, v in keys.items():
+        monkeypatch.setenv(f"WORKSPACE_{k.upper()}_HASH", hashlib.sha256(v.encode()).hexdigest())
+    monkeypatch.setenv("WORKSPACE_ORIGIN", origin)
+    monkeypatch.setenv("WORKSPACE_DATA", str(tmp_path))
+    monkeypatch.delenv("RAILWAY_PROJECT_ID", raising=False)
+    monkeypatch.setattr(desk, "LOCAL", tmp_path)
+    monkeypatch.setattr(desk.runner, "DATA", tmp_path)
+    headers = {"x-forwarded-proto": "https", "origin": origin, "x-desk": "1"}
+
+    async def run(restart):
+        transport = httpx.ASGITransport(app=gateway.create())
+        async with httpx.AsyncClient(transport=transport, base_url=origin, headers=headers) as user:
+            assert (await user.post("/api/library", json={})).status_code == 401
+            assert (await user.post("/api/login", json={"key": keys["pc"]})).status_code == 401
+            login = await user.post("/api/login", json={"key": keys["owner"]})
+            assert login.is_success and "HttpOnly" in login.headers["set-cookie"]
+            assert (await user.post("/api/jobs", json={}, headers={"origin": "https://wrong.example.org"})).status_code == 403
+            for route in ("fleet", "hub"):
+                assert (await user.post("/api/" + route, json={})).status_code == 404
+            if restart:
+                result = await user.post("/api/draft", json={"id": "b" * 32})
+                assert result.json()["draft"]["body"] == "Example"
+                return
+            draft = dict(id="b" * 32, rev=0, title="Title", summary="", slug="example", body="Example", kind="Note")
+            assert (await user.post("/api/save", json=draft)).is_success
+            assert (await user.post("/api/save", json=draft)).status_code == 409
+            note = dict(action="propose", project="scratch", title="Rule", body="Test note", source="test", kind="memory")
+            ident = (await user.post("/api/inventory", json=note)).json()["item"]["id"]
+            payload = dict(JOB, notes=[ident])
+            assert (await user.post("/api/jobs", json=payload)).status_code == 400
+            assert (await user.post("/api/inventory", json=dict(action="approve", id=ident, rev=1))).is_success
+            assert (await user.post("/api/jobs", json=payload)).is_success
+            assert (await user.post("/worker", json=CLAIM)).status_code == 401
+            assert (await user.post("/api/logout", json={})).is_success
+            assert (await user.post("/api/library", json={})).status_code == 401
+        async with httpx.AsyncClient(transport=transport, base_url=origin, headers={"x-forwarded-proto": "https"}) as pc:
+            for role, code in (("owner", 401), ("hub", 400), ("pc", 200)):
+                reply = await pc.post("/worker", json=CLAIM, headers={"authorization": "Bearer " + keys[role]})
+                assert reply.status_code == code
+            assert "Test note" in reply.json()["job"]["prompt"]
+
+    previous = os.umask(0o077)
+    try:
+        asyncio.run(run(False))
+        asyncio.run(run(True))
+    finally:
+        os.umask(previous)
+
+
+def test_schedule_limit_lease_and_loss(monkeypatch):
+    with closing(sqlite3.connect(":memory:")) as db:
+        start = int(time.time())
+        monkeypatch.setattr(dispatch.time, "time", lambda: start)
+        dispatch.request(db, dict(JOB, due=start + 30), {"pc"})
+        assert dispatch.worker(db, "pc", CLAIM)["job"] is None
+        monkeypatch.setattr(dispatch.time, "time", lambda: start + 31)
+        monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "1")
+        assert dispatch.worker(db, "pc", CLAIM)["job"] is None
+        monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "2")
+        job = dispatch.worker(db, "pc", CLAIM)["job"]
+        beat = dict(action="beat", id=job["id"], lease=job["lease"])
+        with pytest.raises(ValueError):
+            dispatch.worker(db, "hub", beat)
+        dispatch.request(db, dict(action="cancel", id=job["id"]), {"pc"})
+        assert dispatch.worker(db, "pc", beat)["stop"]
+        monkeypatch.setattr(dispatch.time, "time", lambda: start + 150)
+        assert dispatch.request(db, dict(action="list"), {"pc"})["jobs"][0]["status"] == "lost"
+        assert dispatch.worker(db, "pc", CLAIM)["job"] is None
+
+
+def test_pc_worker(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    executable = tmp_path / "codex"
+    executable.write_text("#!/bin/sh\nprintf '%s\\n' " +
+                          """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}'\n""")
+    executable.chmod(0o700)
+    monkeypatch.setattr(worker.runner, "MODELS", {})
+    with closing(sqlite3.connect(":memory:")) as db:
+        monkeypatch.setattr(worker, "call", lambda host, key, path, payload: dispatch.worker(db, "pc", payload))
+        dispatch.request(db, JOB, {"pc"})
+        assert worker.once(dict(role="pc", url="https://desk.example.org", key="test", projects={}, models={}))
+        job = dispatch.request(db, dict(action="list"), {"pc"})["jobs"][0]
+        assert job["status"] == "done" and job["output"].strip() == "Ready"
+
+
+def test_hub_bridge(monkeypatch):
+    responses = iter([{"id": "id", "machine_id": "vm"}, {}, {"status": "idle"},
+                      {"items": [{"kind": "assistant", "text": "Reply"}]}])
+    monkeypatch.setattr(worker, "call", lambda *args: next(responses))
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    result = {}
+    config = dict(machine="vm", hub_token="test", models={})
+    assert worker.bridge(config, JOB, lambda: False, result, time.monotonic() + 5) == "done"
+    assert result["output"].endswith("Reply")
+
+
+def test_company_profiles(tmp_path, monkeypatch):
+    monkeypatch.setattr(modes, "BASE", tmp_path)
+    a, settings, _ = modes.load("first")
+    b, _, _ = modes.load("second")
+    assert a != b and not settings["enabled"]
+    with pytest.raises(ValueError):
+        modes.network_check(settings)
+    with pytest.raises(ValueError):
+        modes.load("../escape")
+    (a / "settings.json").unlink()
+    (a / "settings.json").symlink_to(b / "settings.json")
+    with pytest.raises(ValueError):
+        modes.load("first")

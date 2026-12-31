@@ -1,2 +1,32 @@
-# workspace-core
-A local workspace for isolated teams and a personal web desk for remote agents.
+# Workspace Core
+
+Run a local desk for an organization or a personal web desk with outbound workers. The two deployments share code. Keep their data, sign-ins, machines and network access separate. The web deployment is for one owner.
+
+## Local on macOS
+
+Use Python 3.11+ with SQLite FTS5. Run `sh install.sh local` from this directory. If an employer manages Python, use its approved environment or offline wheel mirror.
+
+- Open `Bàn làm việc.command` for personal work. Default data lives in `~/.local/share/workspace-core`. A private launcher can set absolute `WORKSPACE_DATA` and `WORKSPACE_RUNS` paths. Markdown profiles and notes stay under the data root.
+- Run `./"Công việc.command" example` to create a disabled company profile. Replace example with a separate lowercase slug per organization. Configure `~/.config/workspace-hub/example/settings.json`, select only approved Kiro or Claude models, and supply `network_check`, an approved HTTPS URL resolving to a private IP and returning 2xx without credentials. Use the profile's `cli/` as HOME for sign-in. Confirm the account and set `enabled` to true, then reopen. Projects map slugs to local Git checkouts in the profile's `projects.json`.
+- The company desk binds to loopback. The network probe checks reachability before CLI use. It cannot enforce the provider's network egress or distinguish shared keychains. Use OS accounts and network policy for isolation. No automatic fallback to external providers, personal drafts, phone proxy or web queue.
+- Local verified tickets use [Agent Fleet](https://github.com/Agent-Fundamental/agent-fleet), [LoopKit](https://github.com/Agent-Fundamental/loopkit) 1.5.0 and [AI Delivery Bible](https://github.com/Agent-Fundamental/ai-delivery-bible) checks. Install those in the selected Python environment with the approved CLIs. Run `fleet doctor --strict`. Personal tickets use Codex and agy. Select `pro` or `plus` under the personal profile for per-ticket budgets. Reviewed changes require explicit approval. [chist](https://github.com/Agent-Fundamental/chist) handles personal handoffs.
+
+## Personal Web
+
+1. Run `sh install.sh keys` on a trusted personal machine. Store the three private keys in a password manager. Upload only the variables from the new `hashes.env` to the service. Omit an unused worker hash to disable that destination. Keep the owner key in the browser login flow only.
+2. Deploy this repository's Dockerfile to one Railway service with one replica, a generated HTTPS domain and a persistent volume at `/data`. Use `WORKSPACE_ORIGIN=https://desk.example.org` for a custom hostname, without a trailing slash. Railway's generated public domain is the default. A VPS can run the same image with a private persistent volume and a TLS proxy that sets Host and overwrites X-Forwarded-Proto with https. Expose only the proxy.
+3. Check `/health` and log in. Sessions expire after 12 hours or restart. The volume holds jobs, output, approved notes, drafts and images. Back up the stopped volume before upgrades. Keep sensitive data out of the queue. There is no automatic sync from Local.
+4. On a personal Linux PC or WSL2, install and sign in to Codex or agy as a dedicated unprivileged user. On a dedicated Linux VM, use Claude CLI. From this checkout, run `sh install.sh pc` or `sh install.sh hub` and enter the origin and matching worker key. The installer polls once and can execute the first queued job. Keep `python3 worker.py pc` or `python3 worker.py hub` running while available. Each worker requires Python 3.11+ and its CLI. No inbound port or VPN required.
+5. Start with a short scratch task. PC project mappings under `~/.config/workspace-worker/pc.json` may point at trusted personal checkouts with a current origin/main. Fetch before use. Edit the models mapping by agent id (codex, gemini, claude) and restart the worker. Never point at employer data. Worker copies remain on that machine in `~/.local/share/workspace-worker`. Review them there. No branch push, merge or deployment is triggered by a job.
+
+Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim reserves the configured duration against `WORKSPACE_DAILY_MINUTES` (default 120, UTC). This is a runtime budget. Usage and dollar amounts are shown only when reported. A missing heartbeat for 90 seconds marks a job lost. Check the machine before retrying. A stop request needs worker acknowledgement. Only selected approved notes are copied at enqueue time. Revoking a note does not retract a queued copy.
+
+Optional experimental CC Hub API bridge: use `hub-api` instead of `hub` only on a trusted dedicated host with a dedicated machine and authorized token. It opens a chat session at cc.khoindq.com and sends the prompt there. Confirm API compatibility and permissions before enabling. The API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
+
+## Blog and verification
+
+Writing and local drafts work without GitHub. The optional editorial integration expects a private repository on main with the supported content/posts Markdown layout. Set `WORKSPACE_BLOG_REPO` to owner/repository and optionally `WORKSPACE_BLOG_URL` to an HTTPS origin. Use GitHub CLI authentication locally or a repository-scoped GH_TOKEN on Web. Review the exact manuscript before submitting a draft PR. Preview builds may be public.
+
+Run `python -m pip install -r requirements.txt pytest httpx`, `python -m pytest ci -q`, `python ci/check_contracts.py` and, with WORKSPACE_ORIGIN set, `python ci/check_runtime.py`. Tests use a temporary store, fake keys and simulated provider replies. No cloud account required.
+
+MIT. See [LICENSE](LICENSE).

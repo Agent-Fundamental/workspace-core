@@ -1,0 +1,7 @@
+version: 1
+entries:
+  - id: 1
+    date: "2026-12-31"
+    status: OPEN
+    hold: One web process per private volume.
+    why: Sessions and draft concurrency guards are process-local. Revisit before scaling horizontally.

@@ -1,0 +1,135 @@
+#inventory-view {
+  min-width: 0;
+  color: var(--ink);
+}
+#inventory-view header,
+.inventory-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+#inventory-view header {
+  justify-content: space-between;
+  margin-bottom: 1.25rem;
+}
+#inventory-view h1,
+#inventory-view h2,
+.inventory-dialog h2 {
+  margin: 0;
+  font: normal 1.45rem/1.3 var(--serif);
+  overflow-wrap: anywhere;
+}
+#inventory-view h1 {
+  font-size: clamp(2rem, 5vw, 3rem);
+}
+#inventory-view article {
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+#inventory-view article p {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+#inventory-view small,
+#context-picker p {
+  color: var(--soft);
+}
+#inventory-view button,
+.inventory-dialog button {
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--line);
+}
+#inventory-view header button,
+.inventory-dialog button[type='submit'] {
+  background: var(--green);
+  color: white;
+}
+.inventory-actions {
+  margin-top: 0.65rem;
+}
+.inventory-dialog {
+  max-height: 88vh;
+  overflow: auto;
+}
+#inventory-view label,
+.inventory-dialog label {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.7rem 0;
+}
+#inventory-view input,
+.inventory-dialog :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.5rem;
+}
+.inventory-dialog textarea {
+  min-height: 7rem;
+  resize: vertical;
+}
+.inventory-dialog [role='alert'],
+#inventory-view [role='status'] {
+  color: var(--wine);
+}
+#context-picker details {
+  max-height: 28vh;
+  overflow: auto;
+  margin-bottom: 0.55rem;
+  padding: 0.25rem;
+  font-size: 0.875rem;
+}
+#context-picker summary {
+  cursor: pointer;
+}
+#context-picker label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.25rem;
+  overflow-wrap: anywhere;
+}
+#context-picker input {
+  flex: none;
+  accent-color: var(--green);
+}
+#inventory-view button,
+.inventory-dialog button,
+#ticket-path {
+  border-radius: 14px;
+}
+#local-profile {
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: var(--soft);
+}
+#ticket-path {
+  width: 100%;
+  border: 1px solid var(--line);
+  padding: 9px;
+}
+#ticket-option {
+  display: block;
+  margin-bottom: 12px;
+}
+#ticket-option input {
+  width: auto;
+  accent-color: var(--green);
+}
+#ticket-fields p {
+  margin: 8px 0 16px;
+}
+#ticket-decision,
+.output-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#brief {
+  max-height: 43svh;
+  overflow: auto;
+}

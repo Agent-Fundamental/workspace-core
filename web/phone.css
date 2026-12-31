@@ -1,0 +1,17 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
+  background: #f9f8f3;
+  color: #21372d;
+}
+main { max-width: 440px; padding: 24px; margin: auto; }
+header, div { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+header { height: 64px; border-bottom: 1px solid #dadbd3; }
+b { font: 25px Georgia, serif; }
+p { margin: 18svh 0 0; overflow-wrap: anywhere; }
+h1 { font: normal 42px/1.12 Georgia, serif; margin: 10px 0 42px; }
+button { font: inherit; cursor: pointer; padding: 13px 4px; border: 0; background: transparent; color: inherit; }
+div button { flex: 1; color: white; background: #244936; border-radius: 28px; }
+#stop { color: #80352d; background: #f1e7e2; }
+small { display: block; margin-top: 18px; color: #60675e; }

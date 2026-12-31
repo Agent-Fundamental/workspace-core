@@ -1,0 +1,41 @@
+#hub-home {
+  margin: 0 0 16px 4px;
+  font-size: 13px;
+}
+#hub-dialog {
+  max-height: 90svh;
+  overflow: auto;
+}
+#hub-form {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+#hub-url {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#hub-qr, #phone-qr {
+  display: block;
+  width: min(100%, 240px);
+  height: auto;
+  margin: 16px auto 0;
+  border-radius: 14px;
+  image-rendering: pixelated;
+}
+#hub-title {
+  font: normal 27px/1.2 var(--serif);
+  color: var(--ink);
+  margin: 0 0 12px;
+}
+#hub-dialog .line { align-items: baseline; }
+#phone { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+#phone summary { cursor: pointer; font-weight: 520; }
+#phone p { margin: 10px 0; font-size: 14px; }
+#hub-dialog a { padding: 10px 0; }
+#hub-status:empty {
+  margin: 0;
+}
