@@ -1,8 +1,10 @@
 import asyncio
 from contextlib import closing
 import hashlib
+import shutil
 import secrets
 import sqlite3
+import subprocess
 
 import httpx
 import pytest
@@ -12,6 +14,28 @@ import dispatch
 import dot
 import gateway
 import inventory
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Requires Node.js")
+def test_registration_recovers_after_partial_failure():
+    subprocess.run(["node", "-e", """
+      const assert = require('node:assert/strict');
+      const calls = [], element = {};
+      const document = {getElementById: () => element, querySelector: () => element,
+        modelContext: {registerTool: async ({name}) => {
+          calls.push(name);
+          if (calls.length === 2) throw Error('temporary');
+        }}};
+      const page = {document, window:{}, navigator:{}, fetch: () => new Promise(() => {}), clearTimeout};
+      require('node:vm').runInNewContext(require('node:fs').readFileSync('web/dot.js', 'utf8'), page);
+      (async () => {
+        await page.register(true);
+        await page.register(true);
+        await page.register(true);
+        assert.deepEqual(calls, ['list_jobs', 'read_context', 'read_context', 'propose_job']);
+        assert.equal(element.textContent, 'WebMCP ready');
+      })().catch(e => { console.error(e); process.exitCode = 1; });
+    """], check=True, timeout=10)
 
 
 def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
@@ -78,6 +102,13 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     with pytest.raises(ValueError):
         request("propose", token, project="other", **proposal)
     first = request("propose", token, **proposal)["jobs"][0]
+    with monkeypatch.context() as patch:
+        def unavailable(*args):
+            raise OSError("Temporarily offline")
+        patch.setattr(inventory, "_read", unavailable)
+        with pytest.raises(inventory.Unavailable):
+            request("approve", id=first["id"])
+    assert request("read", token)["jobs"] == [first]
     assert first == request("propose", token, **proposal)["jobs"][0]
     assert not dispatch.worker(db, target, claim)["job"]
     request("reject", id=first["id"])

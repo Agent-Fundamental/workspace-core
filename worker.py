@@ -39,6 +39,10 @@ def call(host, token, path, payload=None):
         conn.close()
 
 
+class StopUnconfirmed(ValueError):
+    pass
+
+
 def bridge(config, job, beat, result, deadline):
     machine = config["machine"]
     if not re.fullmatch(r"[\w-]{1,128}", machine, re.ASCII):
@@ -56,6 +60,7 @@ def bridge(config, job, beat, result, deadline):
         raise ValueError("Unrecognized CC Hub session")
     path = "/" + sid
     interrupt = True
+    sent = False
     def verified_state(retry=False):
         nonlocal interrupt
         previous = result.get("output", "")
@@ -68,6 +73,8 @@ def bridge(config, job, beat, result, deadline):
             state = hub(path)
         if str(state.get("machine_id", "")) != machine or state.get("id") != sid:
             interrupt = False
+            if sent:
+                raise StopUnconfirmed("CC Hub session changed")
             raise ValueError("CC Hub session changed")
         result["output"] = previous
         return state
@@ -76,6 +83,7 @@ def bridge(config, job, beat, result, deadline):
     try:
         if stopped():
             return "cancelled"
+        sent = True
         hub(path + "/send", dict(text=job["prompt"], file_ids=[], queue=False, voice=False))
         while time.monotonic() < deadline:
             if stopped():
@@ -98,9 +106,14 @@ def bridge(config, job, beat, result, deadline):
             try:
                 verified_state(retry=True)
                 hub(path + "/interrupt", {})
-            except Exception:
-                result["output"] += "\nStop unconfirmed. Check the session in CC Hub."
+                if sent:
+                    state = verified_state(retry=True)
+                    if state.get("status") not in ("idle", "ended", "error") or state.get("bg"):
+                        raise StopUnconfirmed("CC Hub session still active")
+            except StopUnconfirmed:
                 raise
+            except Exception as exc:
+                raise StopUnconfirmed("Cannot confirm CC Hub stop") from exc
 
 
 def receive(raw, result):
@@ -126,6 +139,13 @@ def receive(raw, result):
         if text:
             result["output"] = (result["output"] + runner.clean(text) + "\n")[-12000:]
         if detail := runner.token_usage(usage):
+            if event.get("type") == "turn.completed" and "usage" in result:
+                previous = result["usage"]
+                for field, count in detail.items():
+                    prior = previous[field]
+                    detail[field] = None if prior is None or count is None else prior + count
+                if detail["input"] + detail["output"] >= 2**63:
+                    return
             result["tokens"] = detail["input"] + detail["output"]
             result["usage"] = detail
     except (ValueError, AttributeError, KeyError, TypeError):
@@ -139,7 +159,23 @@ def execute(config, job, beat, result, deadline):
     repo = None if project == "scratch" else Path(config["projects"][project]).expanduser()
     if repo and (not repo.is_absolute() or repo.resolve() != repo or not (repo / ".git").exists()):
         raise ValueError("Invalid local checkout")
-    runner.snapshot(repo, root, branch=config.get("branches", {}).get(project, "main"))
+    next_update = 0
+    class Stopped(Exception):
+        pass
+    def checkpoint():
+        nonlocal next_update
+        now = time.monotonic()
+        if now >= deadline:
+            raise Stopped
+        if now >= next_update:
+            if beat() or time.monotonic() >= deadline:
+                raise Stopped
+            next_update = time.monotonic() + 4
+    try:
+        checkpoint()
+        runner.snapshot(repo, root, branch=config.get("branches", {}).get(project, "main"), checkpoint=checkpoint)
+    except Stopped:
+        return "cancelled"
     agent = job["agent"]
     model = config["models"].get(agent, runner.modes.DEFAULTS[agent])
     if model and not re.fullmatch(r"[a-zA-Z0-9][\w.:/-]{0,99}", model):
@@ -234,8 +270,12 @@ def once(config):
     def beat():
         return send(action="beat", **{k: v for k, v in result.items() if k != "usage"})["stop"] is not False
     deadline = time.monotonic() + 60 * job["minutes"]
+    halt = False
     try:
         status = (bridge if role == "hub-api" else execute)(config, job, beat, result, deadline)
+    except StopUnconfirmed:
+        result["output"] += "\nStop unconfirmed. Check the session in CC Hub."
+        status, halt = "failed", True
     except Exception:
         status = "failed"
     if time.monotonic() >= deadline and not (role == "hub-api" and status == "failed"):
@@ -244,7 +284,11 @@ def once(config):
         result["output"] = "Check worker login, model and project configuration."
     if job.get("usage_version") != 1:
         result.pop("usage", None)
-    send(action="finish", status=status, **result)
+    try:
+        send(action="finish", status=status, **result)
+    finally:
+        if halt:
+            raise SystemExit("Stop unconfirmed. Check the CC Hub session before restarting the bridge.") from None
     print(job["id"], status, flush=True)
     return True
 

@@ -88,18 +88,21 @@ class Access:
                 if (self.active or not self.valid(code, now) or not known or type(data["proposals"]) is not bool
                         or (data["proposals"] and not routes(snapshot, project))):
                     raise ValueError("Invalid pairing")
-                inventory.context(root, notes, project)
+                context = inventory.context(root, notes, project)
                 self.used[code] = int(code[:8], 16)
                 self.active = dict(token=self.signed(code), id=secrets.token_hex(16), project=project, notes=notes,
                                    expires=now + 1800, proposals=data["proposals"], requests={})
             session = self.active
             options = routes(snapshot, project)
             requests = session["requests"]
-            try:
-                context = inventory.context(root, session["notes"], project)
-            except ValueError:
-                self.active = None
-                raise
+            if action != "link":
+                try:
+                    context = inventory.context(root, session["notes"], project)
+                except inventory.Unavailable:
+                    raise
+                except ValueError:
+                    self.active = None
+                    raise
             if action == "propose":
                 dispatch._fields(data, {"action", "agent", "prompt", "minutes"})
                 agent, minutes = data["agent"], data["minutes"]

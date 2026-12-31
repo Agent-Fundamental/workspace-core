@@ -35,13 +35,23 @@ def test_large_wallpaper_in_chrome(tmp_path):
         pytest.skip("Requires Chrome or Chromium")
     web = Path(__file__).resolve().parents[1] / "web"
     html = (web / "index.html").read_text().replace('="/', '="' + web.as_uri() + '/')
+    html = html.replace("<head>", """<head><script>
+      document.documentElement.setAttribute('data-web', '');
+      window.fetch = async () => ({ok: true, json: async () => ({
+        jobs: [], targets: {pc: {enabled:true, online:true, projects:['scratch'], agents:['codex']},
+                            hub: {enabled:false, online:false, projects:['scratch'], agents:['claude']}},
+        budget: {used:0, limit:120}, items: [], projects:['scratch']
+      })});
+    </script>""")
     page = tmp_path / "appearance.html"
     page.write_text(html.replace("</body>", """<script>
       addEventListener('load', () => {
         const data = 'data:image/png;base64,' + 'A'.repeat(4500000);
         applyAppearance({lang:'en', wallpaper:data});
         const hasImage = selector => getComputedStyle(document.querySelector(selector)).backgroundImage.includes(data);
-        const ok = hasImage('#wallpaper') && hasImage('.swatch');
+        const ok = document.querySelector('#remote-view .rq-budget')?.textContent.includes('0 / 120')
+          && document.querySelector('#remote-view select')?.value === 'pc'
+          && hasImage('#wallpaper') && hasImage('.swatch');
         showImage('wallpaper', '');
         if (ok && !hasImage('#wallpaper') && !hasImage('.swatch')) document.title = 'wallpaper passed';
       });
@@ -88,6 +98,15 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             assert (await user.post("/api/jobs", json=payload)).status_code == 400
             assert (await user.post("/api/inventory", json=dict(action="approve", id=ident, rev=1))).is_success
             assert (await user.post("/api/jobs", json=payload)).is_success
+            with closing(desk.connect()) as db:
+                assert db.execute("DELETE FROM dispatch_notes WHERE job_id=?", (payload["id"],)).rowcount == 1
+                db.commit()
+            assert (await user.post("/api/jobs", json=payload)).is_success
+            assert (await user.post("/api/inventory", json=dict(action="retire", id=ident, rev=2))).is_success
+            retry = await user.post("/api/jobs", json=payload)
+            assert retry.is_success and len(retry.json()["jobs"]) == 1
+            for change in (dict(prompt="Other"), dict(notes=[]), dict(id="f" * 32), dict(minutes=3)):
+                assert (await user.post("/api/jobs", json=dict(payload, **change))).status_code == 400
             assert (await user.post("/worker", json=CLAIM)).status_code == 401
             assert (await user.post("/api/logout", json={})).is_success
             assert (await user.post("/api/library", json={})).status_code == 401
@@ -137,6 +156,48 @@ def test_guards(tmp_path):
                                str(time.monotonic() + 0.1)], stdin=subprocess.PIPE) as guard:
             assert guard.wait(timeout=4) == 0
             assert agent.wait(timeout=2) < 0
+
+
+def test_ticket_rejects_bare_key_before_publication(tmp_path, monkeypatch):
+    text, name, base = "# Title\n" + "X" * 43, "doc.md", "a" * 40
+    assert not ticket.check(text, "", name, tmp_path)[0]
+    for folder in ("before", "files"):
+        (tmp_path / folder).mkdir()
+    (tmp_path / "files" / name).write_text(text)
+    monkeypatch.setattr(ticket.delivery, "_api", lambda *a: pytest.fail("Unexpected GitHub request"))
+    job = dict(project="workspace", target=name, base=base, approval="approved",
+               digest=ticket.digest(name, base, "", text))
+    with pytest.raises(ValueError):
+        ticket.pull_request(job, tmp_path)
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_snapshot_renews_lease_and_checks_deadline(tmp_path, monkeypatch, stop):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".git").mkdir()
+    beats, now = [], [1]
+    monkeypatch.setattr(worker.time, "monotonic", lambda: now[0])
+    def beat():
+        beats.append(now[0])
+        return stop and len(beats) == 2
+    def git(argv, **kwargs):
+        now[0] += 5
+        return b"abc" if "rev-parse" in argv else b"100644 blob abc 1\tx.py\0"
+    monkeypatch.setattr(subprocess, "check_output", git)
+    job = dict(JOB, project="example")
+    assert worker.execute(dict(projects={"example": str(tmp_path)}), job, beat, {}, 10) == "cancelled"
+    assert beats == [1, 6]
+
+
+def test_codex_usage_counts_all_turns():
+    result = {}
+    counts = dict(input_tokens=12, output_tokens=2, cached_input_tokens=5)
+    for _ in range(2):
+        worker.receive(json.dumps(dict(type="turn.completed", usage=counts)), result)
+    assert result == dict(tokens=28, usage=dict(input=24, output=4, cached=10))
+    del counts["cached_input_tokens"]
+    worker.receive(json.dumps(dict(type="turn.completed", usage=counts)), result)
+    assert result == dict(tokens=42, usage=dict(input=36, output=6, cached=None))
 
 
 def test_pc_worker(tmp_path, monkeypatch):
@@ -421,9 +482,9 @@ def test_hub_rechecks_before_interrupt(monkeypatch):
     assert "https://" not in result["output"]
 
 
-@pytest.mark.parametrize("recovered", [True, False])
-def test_hub_stop_timeout(monkeypatch, recovered):
-    session = dict(id="id", machine_id="vm")
+@pytest.mark.parametrize("outcome", ["recovered", "timeout", "running", "background", "finish-lost"])
+def test_hub_stop_timeout(monkeypatch, outcome):
+    session = dict(id="id", machine_id="vm", status="idle")
     job = dict(JOB, target="hub", agent="claude", lease="test")
     sent, paths = [], []
     now = 0
@@ -431,18 +492,30 @@ def test_hub_stop_timeout(monkeypatch, recovered):
         nonlocal now
         if path == "/worker":
             sent.append(payload)
+            if payload["action"] == "finish" and outcome == "finish-lost":
+                raise OSError
             return {"job": job, "stop": False}
         paths.append(path)
         if path.endswith("/send"):
             now = 121
-        if path.endswith("/id") and now and (not recovered or paths.count(path) == 2):
+        if path.endswith("/id") and now and (outcome == "timeout" or paths.count(path) == 2):
             raise TimeoutError
+        if path.endswith("/id") and "/api/sessions/id/interrupt" in paths:
+            return dict(session, status="idle" if outcome in ("recovered", "background") else "running",
+                        bg=outcome == "background")
         return session
     monkeypatch.setattr(worker, "call", call)
     monkeypatch.setattr(worker.time, "monotonic", lambda: now)
-    worker.once(dict(role="hub-api", url="https://desk.example.org", key="test",
-                     machine="vm", models={}, hub_token="test"))
+    monkeypatch.setattr(worker.time, "sleep", lambda _: None)
+    config = dict(role="hub-api", url="https://desk.example.org", key="test",
+                  machine="vm", models={}, hub_token="test")
+    recovered = outcome == "recovered"
+    if recovered:
+        assert worker.once(config)
+    else:
+        with pytest.raises(SystemExit, match="Stop unconfirmed"):
+            worker.once(config)
     assert sent[-1]["status"] == ("cancelled" if recovered else "failed")
-    assert ("/api/sessions/id/interrupt" in paths) == recovered
+    assert ("/api/sessions/id/interrupt" in paths) == (outcome != "timeout")
     assert ("Stop unconfirmed" in sent[-1]["output"]) != recovered
-    assert ("https://cc.khoindq.com/#/s/id" in sent[-1]["output"]) == recovered
+    assert ("https://cc.khoindq.com/#/s/id" in sent[-1]["output"]) == (outcome != "timeout")
