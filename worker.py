@@ -129,7 +129,7 @@ def safe_output(text, config):
     text = dispatch.KEY_TEXT.sub("[redacted]", runner.clean(text))
     # Clipping can turn a longer identifier into a key-shaped suffix.
     if len(text) > 12000:
-        text = dispatch.KEY_TEXT.sub("[redacted]", runner.clean(text[-12000:]))
+        text = dispatch.KEY_TEXT.sub("[redacted]", runner.clean(text[-12000:]))[-12000:]
     return text
 
 

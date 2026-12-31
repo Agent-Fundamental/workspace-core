@@ -219,7 +219,8 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
     snapshot = worker.runner.snapshot
     def concurrent_fetch(*args, **kwargs):
         if not managed:
-            git("-C", repo, "replace", "origin/" + branch, original)
+            assert git("-C", repo, "rev-parse", "origin/" + branch) == original
+            git("-C", repo, "replace", kwargs["source_ref"], original)
         git("-C", repo, "update-ref", "refs/remotes/origin/" + branch, original)
         return snapshot(*args, **kwargs)
     monkeypatch.setattr(worker.runner, "snapshot", concurrent_fetch)
@@ -236,6 +237,9 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
         assert run(index) == ("done", f"update {index}\n\nSnapshot {new[:12]}")
         assert git("-C", repo, "rev-parse", "HEAD") == original
         assert (repo / "version.md").read_text() == "local edit"
+    with monkeypatch.context() as restricted:
+        restricted.setenv("GIT_ALLOW_PROTOCOL", "https")
+        assert run(5)[0] == "failed"
     upstream.rename(home / "offline")
     status, output = run(3)
     assert status == "failed" and "refresh failed" in output and str(home) not in output
@@ -278,6 +282,10 @@ def test_pc_redacts_before_output_limit():
     assert len(text) == 12022
     clipped = worker.safe_output(text, {})
     assert dispatch._text(clipped, 12000).endswith("Snapshot 0123456789ab")
+    footer = "\n\nSnapshot 0123456789ab"
+    line = "a" * len(footer) + "Bearer " + "x" * 12 + "\n"
+    clipped = worker.safe_output(line.ljust(12000, ".") + footer, {})
+    assert dispatch._text(clipped, 12000).endswith(footer)
 
 
 def test_codex_usage_counts_all_turns():

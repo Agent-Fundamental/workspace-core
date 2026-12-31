@@ -69,8 +69,11 @@ def project_fetch(repo, name, branch):
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cmd = [*git, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap="]
     if managed:
-        cmd.append("--depth=1")
-    return branch, [*cmd, "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"]
+        cmd.extend(["--depth=1", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}"])
+    else:
+        # A developer's origin ref also protects their future push --force-with-lease.
+        cmd.append("origin")
+    return branch, cmd
 
 
 def public_project(config, name):
