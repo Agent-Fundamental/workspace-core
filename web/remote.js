@@ -185,12 +185,15 @@
     }) : []);
     const machine = targets?.[target.value];
     options(agent, (machine?.agents || []).map(id => [id, agents[id]]));
-    options(project, (machine?.projects || []).map(id => [id, id]), 'scratch');
-    const selection = JSON.stringify([target.value, project.value, machine?.projects]);
-    if (machine && form.dataset.selection !== selection) {
+    const projects = machine?.projects || (targets ? ['scratch'] : []);
+    options(project, projects.map(id => [id, id]), 'scratch');
+    allow.disabled = !agent.value || !project.value;
+    if (allow.disabled) allow.checked = false;
+    const selection = JSON.stringify([target.value, project.value, projects]);
+    if (targets && form.dataset.selection !== selection) {
       form.dataset.selection = selection;
       window.inventoryUI.reset();
-      window.inventoryUI.picker(project.value, machine.projects.map(id => ({id, name:id})));
+      window.inventoryUI.picker(project.value, projects.map(id => ({id, name:id})));
     }
     for (const el of [target, agent, project]) el.disabled = writing || !el.value;
     for (const el of [prompt, due, minutes]) el.disabled = writing;

@@ -81,8 +81,8 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     request("reject", id=first["id"])
     with pytest.raises(ValueError):
         request("approve", id=first["id"])
-    proposal["prompt"] = "Next"
     job = request("propose", token, **proposal)["jobs"][-1]
+    assert job["id"] != first["id"] and job["status"] == "pending"
     with pytest.raises(ValueError):
         request("approve", id=job["id"], prompt="Different")
     monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "2")
@@ -93,7 +93,7 @@ def test_private_proposals_and_usage(tmp_path, monkeypatch, agent, target):
     with pytest.raises(ValueError):
         request("approve", id=job["id"])
     picked = dispatch.worker(db, target, claim)["job"]
-    assert picked["id"] == job["id"] and picked["prompt"] == "Next"
+    assert picked["id"] == job["id"] and picked["prompt"] == "Summarize"
     dispatch.worker(db, target, dict(action="finish", id=job["id"], lease=picked["lease"], status="done",
                                     output="Done", tokens=20, usd=0.01))
     result = request("read", token)
@@ -134,6 +134,18 @@ def test_pairing_is_single_use_and_bound_to_browser(tmp_path):
     db.close()
 
 
+def test_read_only_without_workers(tmp_path):
+    db = sqlite3.connect(":memory:")
+    access = dot.Access()
+    token, pairing = access.start(None)
+    link = dict(action="link", project="scratch", notes=[], proposals=False, **pairing)
+    with pytest.raises(ValueError):
+        access.request(db, tmp_path, set(), dict(link, proposals=True))
+    access.request(db, tmp_path, set(), link)
+    assert access.request(db, tmp_path, set(), {"action": "read"}, token)["routes"] == {}
+    db.close()
+
+
 def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
     db = sqlite3.connect(":memory:")
     access = dot.Access()
@@ -149,7 +161,7 @@ def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
     proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
     job = access.request(db, tmp_path, {"pc"}, proposal, token)["jobs"][0]
     assert access.request(db, tmp_path, {"pc"}, dict(action="reject", id=job["id"]))["remaining"] == 0
-    with pytest.raises(ValueError, match="Pair again"):
+    with pytest.raises(ValueError, match="Revoke access"):
         access.request(db, tmp_path, {"pc"}, dict(proposal, prompt="Another"), token)
     db.close()
 

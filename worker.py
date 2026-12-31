@@ -55,6 +55,10 @@ def bridge(config, job, beat, result, deadline):
     if not isinstance(sid, str) or not re.fullmatch("[a-zA-Z0-9_]{1,128}", sid) or str(session.get("machine_id", "")) != machine:
         raise ValueError("Unrecognized CC Hub session")
     path = "/" + sid
+    def matches(state):
+        return str(state.get("machine_id", "")) == machine and state.get("id") == sid
+    if not matches(hub(path)):
+        raise ValueError("CC Hub session changed")
     result["output"] = link = "https://cc.khoindq.com/#/s/" + sid + "\n"
     interrupt = True
     try:
@@ -68,7 +72,7 @@ def bridge(config, job, beat, result, deadline):
             if time.monotonic() >= deadline:
                 return "cancelled"
             state = hub(path)
-            if str(state.get("machine_id", "")) != machine or state.get("id") != sid:
+            if not matches(state):
                 interrupt = False
                 raise ValueError("CC Hub session changed")
             messages = hub(path + "/items")["items"]

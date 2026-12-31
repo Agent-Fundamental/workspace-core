@@ -84,7 +84,9 @@ class Access:
             if action == "link":
                 dispatch._fields(data, {"action", "code", "project", "notes", "proposals"})
                 code, project, notes = data["code"], data["project"], data["notes"]
-                if self.active or not self.valid(code, now) or not routes(snapshot, project) or type(data["proposals"]) is not bool:
+                known = project == "scratch" or any(project in t["projects"] for t in snapshot["targets"].values())
+                if (self.active or not self.valid(code, now) or not known or type(data["proposals"]) is not bool
+                        or (data["proposals"] and not routes(snapshot, project))):
                     raise ValueError("Invalid pairing")
                 inventory.context(root, notes, project)
                 self.used[code] = int(code[:8], 16)
@@ -106,11 +108,11 @@ class Access:
                         type(minutes) is int and 1 <= minutes <= 60):
                     raise ValueError("Invalid proposal")
                 target = options[agent]["target"]
-                existing = next((r for r in requests.values() if
+                existing = next((r for r in requests.values() if r["status"] == "pending" and
                                  (r["agent"], r["minutes"], r["prompt"]) == (agent, minutes, prompt)), None)
                 if not existing:
                     if len(requests) >= MAX_PROPOSALS:
-                        raise ValueError("Pair again to request more jobs")
+                        raise ValueError("Revoke access and pair again to request more jobs")
                     if any(r["status"] == "pending" for r in requests.values()):
                         raise ValueError("Review the pending proposal first")
                     key = secrets.token_hex(16)
