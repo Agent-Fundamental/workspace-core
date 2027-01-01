@@ -2,7 +2,7 @@
 const picker = document.querySelector('input');
 const statusLine = document.querySelector('[role=status]');
 let documentView;
-let english = location.hash === '#en';
+let english = document.documentElement.lang === 'en';
 const labels = [...document.querySelectorAll('[data-en]')].filter(node => node !== statusLine).map(node => [node, node.innerHTML]);
 const t = (vi, en) => english ? en : vi;
 let currentStatus = ['Xem riêng trên máy này', 'Private preview on this device'];

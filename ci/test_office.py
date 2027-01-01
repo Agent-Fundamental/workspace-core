@@ -14,6 +14,8 @@ def test_office_isolation():
     assert 'sandbox allow-scripts;' in csp
     assert 'allow-same-origin' not in csp
     assert "connect-src 'none'" in csp
+    assert "frame-src 'none'" in csp
+    assert '<iframe title="Office preview" sandbox="allow-scripts">' in Path('web/office/index.html').read_text()
     assert "frame-ancestors 'none'" in csp
     assert '!office.py' in Path('.dockerignore').read_text()
     assert '!install_office.py' in Path('.dockerignore').read_text()
@@ -47,7 +49,7 @@ const engine = {mount(node, options) {
   assert.equal(options.worker, false);
   return {destroy(){}};
 }};
-const document = {querySelector:element, querySelectorAll:()=>[], documentElement:{},
+const document = {querySelector:element, querySelectorAll:()=>[], documentElement:{lang:'en'},
   createElement:()=>({})};
 element('main').replaceChildren = () => {};
 require('node:vm').runInNewContext(require('node:fs').readFileSync('web/office/app.js','utf8'),
