@@ -64,6 +64,8 @@ def test_large_wallpaper_in_chrome(tmp_path):
 
 def test_web_boundaries_and_restart(tmp_path, monkeypatch):
     origin = "https://desk.example.org"
+    for name in ("CLIENT_ID", "CLIENT_SECRET", "OWNER_EMAIL"):
+        monkeypatch.delenv("WORKSPACE_GOOGLE_" + name, raising=False)
     keys = {role: secrets.token_urlsafe(32) for role in ("owner", "hub", "pc")}
     for k, v in keys.items():
         monkeypatch.setenv(f"WORKSPACE_{k.upper()}_HASH", hashlib.sha256(v.encode()).hexdigest())
