@@ -95,16 +95,18 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
                 assert library["filenames"] == ["knowledge/code.md", "profile.md"]
                 assert library["knowledge"] == [{"title": "Code", "body": "Private rules"}]
                 return
-            files = {"profile.md": "# Owner\nPrivate profile", "knowledge/code.md": "# Code\n\nPrivate rules\n"}
+            files = {"profile.md": "# Owner\r\nPrivate profile", "knowledge/code.md": "# Code\r\n\r\nPrivate rules\r\n"}
             sync = dict(action="sync", revision=0, files=files)
             for invalid in ({"sources.md": "# Sources\nPrivate"}, {"knowledge/../private.md": "# Data\nValue"},
                             {"knowledge/sk-abcdefghijklmnop.md": "# Example\nText"},
+                            {"profile.md": "# Long\n" + "x" * 4000},
                             {"profile.md": "# Owner\n" + keys["pc"]}, {"knowledge/code.md": "# Empty"}):
                 assert (await user.post("/api/library", json=dict(sync, files=files | invalid))).status_code == 400
             (tmp_path / "profile.md").touch()
             assert (await user.post("/api/library", json=sync)).status_code == 409
             (tmp_path / "profile.md").unlink()
-            assert (await user.post("/api/library", json=sync)).json()["revision"] == 1
+            initial = (await user.post("/api/library", json=sync)).json()
+            assert initial["revision"] == 1 and initial["profile"] == "# Owner\nPrivate profile"
             sync["revision"] = 1
             assert (await user.post("/api/library", json=sync)).json()["revision"] == 1
             renamed = {"profile.md": files["profile.md"], "knowledge/new.md": "# New\nOther"}

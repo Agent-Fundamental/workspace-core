@@ -60,11 +60,14 @@ def web_library(db, data):
             raise ValueError
         if "profile.md" not in files:
             raise ValueError
+        files = files.copy()
         for name, raw in files.items():
             dispatch._text(name, 80)
             if name != "profile.md" and not re.fullmatch(r"knowledge/[a-z][a-z0-9-]{0,31}\.md", name):
                 raise ValueError
-            note = desk.library_note(dispatch._text(raw, 64000))
+            raw = dispatch._text(raw, 4000).replace("\r\n", "\n").replace("\r", "\n")
+            files[name] = raw
+            note = desk.library_note(raw)
             if not raw.startswith("# ") or not note["title"].strip() or not note["body"]:
                 raise ValueError
         db.execute("BEGIN IMMEDIATE")
