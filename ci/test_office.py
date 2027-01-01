@@ -6,7 +6,8 @@ import install_office
 
 
 def test_office_isolation():
-    assert set(desk.office.ASSETS) <= gateway.PUBLIC
+    assert "/office" not in gateway.PUBLIC
+    assert set(desk.office.ASSETS) - {"/office"} <= gateway.PUBLIC
     assert all(desk.ASSETS[path] == value for path, value in desk.office.ASSETS.items())
     from starlette.responses import FileResponse
     assert isinstance(gateway.office_response('office/app.js', 'text/javascript'), FileResponse)

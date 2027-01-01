@@ -30,7 +30,7 @@ HEADERS = {
 }
 ASSETS = {**desk.ASSETS, "/login.js": ("login.js", "text/javascript"), "/login.css": ("login.css", "text/css")}
 ASSETS.update({"/dot": ("dot.html", "text/html"), "/dot.js": ("dot.js", "text/javascript")})
-PUBLIC = set(desk.office.ASSETS) | {"/login.css", "/login.js", "/dot", "/dot.js"}
+PUBLIC = (set(desk.office.ASSETS) - {"/office"}) | {"/login.css", "/login.js", "/dot", "/dot.js"}
 ACTIONS = {"/api/library", "/api/draft", "/api/save", "/api/appearance", "/api/inventory", "/api/jobs"}
 BLOG = {"/api/blog", "/api/publish"}
 
