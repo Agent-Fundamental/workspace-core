@@ -5,6 +5,9 @@
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   let duration, cap, removeLimit, settingsSummary;
+  let conversations, threadView, threadTitle, routeSummary, routeDetails, modeInfo, askButton, taskButton, planButton;
+  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute;
+  const activeStates = ['queued', 'running', 'stopping'];
   const cards = new Map();
   const noteProjects = new Set();
   const labels = [];
@@ -140,16 +143,44 @@
   function mount() {
     root = document.getElementById('remote-view');
     const header = node('header', root, 'rq-header');
-    label(node('h1', header), 'Hàng đợi', 'Job queue');
+    label(node('h1', header), 'Công việc', 'Work');
     budget = node('p', header, 'rq-budget');
     mountDot();
-    form = node('form', root, 'rq-panel');
-    label(node('h2', form), 'Tác vụ mới', 'New job');
+    const workspace = node('div', root, 'rq-workspace');
+    const sidebar = node('aside', workspace, 'rq-sidebar');
+    const fresh = label(node('button', sidebar, 'rq-new'), 'Cuộc trò chuyện mới', 'New chat');
+    fresh.type = 'button';
+    fresh.onclick = () => selectThread(null);
+    const filters = node('nav', sidebar, 'rq-filters');
+    filters.setAttribute('aria-label', t('Lọc công việc', 'Filter work'));
+    for (const [id, vi, en] of [['tasks', 'Tác vụ', 'Tasks'], ['working', 'Đang làm', 'Working'], ['reviewing', 'Chờ xem', 'Reviewing']]) {
+      const button = label(node('button', filters), vi, en);
+      button.type = 'button';
+      button.dataset.filter = id;
+      button.onclick = () => { filter = id; renderConversations(); };
+    }
+    conversations = node('div', sidebar, 'rq-conversations');
+    empty = label(node('p', sidebar, 'rq-empty'), 'Chưa có cuộc trò chuyện.', 'No conversations here.');
+    threadView = node('section', workspace, 'rq-thread');
+    threadTitle = node('h2', threadView, 'rq-thread-title');
+    list = node('div', threadView, 'rq-list');
+    form = node('form', threadView, 'rq-panel rq-composer');
     prompt = field(form, 'textarea', 'Bạn muốn làm gì?', 'What would you like to do?');
     prompt.required = true;
     prompt.maxLength = 4000;
     prompt.rows = 4;
-    const fields = node('div', form, 'rq-fields rq-route');
+    const modes = node('div', form, 'rq-modes');
+    askButton = label(node('button', modes), 'Hỏi đáp', 'Ask');
+    taskButton = label(node('button', modes), 'Giao việc', 'Task');
+    planButton = label(node('button', modes), 'Tách việc', 'Break into tasks');
+    for (const [button, value] of [[askButton, 'ask'], [taskButton, 'task'], [planButton, 'plan']]) {
+      button.type = 'button';
+      button.onclick = () => { mode = value; renderControls(); };
+    }
+    modeInfo = node('small', form, 'rq-mode-info');
+    routeDetails = node('details', form, 'rq-settings rq-destination');
+    routeSummary = node('summary', routeDetails);
+    const fields = node('div', routeDetails, 'rq-fields rq-route');
     target = field(fields, 'select', 'Thiết bị', 'Destination');
     agent = field(fields, 'select', 'Trợ lý', 'Agent');
     project = field(fields, 'select', 'Dự án', 'Project');
@@ -174,15 +205,12 @@
     due.type = 'datetime-local';
     minutes = field(limits, 'input', 'Giới hạn chạy (phút)', 'Runtime limit (min)');
     Object.assign(minutes, {type: 'number', min: '1', max: '60', step: '1', value: '5', required: true});
-    submit = label(node('button', form, 'rq-submit'), 'Thêm vào hàng đợi', 'Queue job');
+    submit = label(node('button', form, 'rq-submit'), 'Gửi', 'Send');
     submit.type = 'submit';
-    feedback = node('p', root, 'rq-message');
+    feedback = node('p', threadView, 'rq-message');
     feedback.setAttribute('role', 'status');
-    label(node('h2', root, 'rq-history'), 'Tác vụ', 'Jobs');
     connection = node('p', root, 'rq-message');
     connection.setAttribute('role', 'status');
-    empty = label(node('p', root, 'rq-empty'), 'Chưa có tác vụ.', 'No jobs yet.');
-    list = node('div', root, 'rq-list');
     form.oninput = () => {
       due.setCustomValidity('');
       prompt.setCustomValidity('');
@@ -247,14 +275,26 @@
       window.inventoryUI.reset();
       window.inventoryUI.picker(project.value, [...noteProjects].map(id => ({id, name:id})));
     }
-    for (const el of [target, agent, project]) el.disabled = writing || !el.value;
+    for (const el of [target, agent, project]) el.disabled = writing || !!selectedThread || !el.value;
     for (const el of [prompt, due, minutes]) el.disabled = writing;
-    submit.disabled = writing || !machine?.enabled || !machine.agents.includes(agent.value) || !available;
+    const busyThread = threadJobs().some(job => activeStates.includes(job.status));
+    for (const el of [prompt, due, minutes, askButton, taskButton, planButton]) el.disabled = writing || busyThread;
+    askButton.setAttribute('aria-pressed', String(mode === 'ask'));
+    taskButton.setAttribute('aria-pressed', String(mode === 'task'));
+    planButton.setAttribute('aria-pressed', String(mode === 'plan'));
+    prompt.maxLength = mode === 'plan' ? 3600 : mode === 'ask' ? 3800 : 4000;
+    modeInfo.textContent = t('Mỗi tin nhắn là một việc riêng, tính phút như thường. ', 'Each message is a fresh job, billed in minutes. ') +
+      (mode === 'plan' ? t('Tạo danh sách việc nháp để bạn chọn giao. ', 'Draft a task list for you to choose from. ') : mode === 'ask' ? t('Hỏi đáp chỉ yêu cầu thảo luận, không đảm bảo chế độ chỉ đọc. ', 'Ask requests discussion only; it does not enforce read-only access. ') : '') +
+      t('Đính kèm hội thoại gần nhất trong 4.000 ký tự; không dùng lại ghi chú cũ.', 'Recent dialogue fits within 4,000 characters; earlier notes are not reused.');
+    routeSummary.textContent = [machines[target.value] || target.value, agents[agent.value] || agent.value, project.value].filter(Boolean).join(' / ') +
+      (selectedThread ? t(' - cố định', ' - fixed') : '');
+    routeDetails.classList.toggle('rq-fixed', !!selectedThread);
+    submit.disabled = writing || busyThread || (!!selectedThread && !threadJobs().length) || !machine?.enabled || !machine.agents.includes(agent.value) || !available;
     renderSettings();
     budget.textContent = snapshot ?
       t('Phút đã giữ chỗ hôm nay (UTC)', 'Minutes reserved today (UTC)') + ' · ' +
       snapshot.budget.used + ' / ' + snapshot.budget.limit : '';
-    feedback.textContent = notice ? t(...notice.message) + (notice.detail || '') :
+    feedback.textContent = busyThread ? t('Đợi phản hồi trước khi gửi tiếp.', 'Wait for the current reply before sending again.') : notice ? t(...notice.message) + (notice.detail || '') :
       targets && !target.value ? t('Chưa bật thiết bị nào.', 'No targets enabled.') :
       machine && !available ? t('Dự án không có trên thiết bị này.', 'Project unavailable on this target.') :
       machine && !machine.agents.includes(agent.value) ? t('Thiếu trợ lý.', 'No agent available.') : '';
@@ -266,6 +306,60 @@
       minutes.value + t(' phút tối đa', ' min limit')].join(' · ');
   }
 
+  function threadJobs(id = selectedThread) {
+    return (snapshot?.jobs || []).filter(job => (job.thread || job.id) === id).slice().reverse()
+      .sort((a, b) => a.created - b.created);
+  }
+
+  function selectThread(id) {
+    if (writing || id === selectedThread) return;
+    if (prompt.value.trim() && !confirm(t('Bỏ tin nhắn chưa gửi?', 'Discard the unsent message?'))) return;
+    if (!selectedThread) draftRoute = {target: target.value, agent: agent.value, project: project.value};
+    selectedThread = id;
+    const first = threadJobs()[0];
+    const route = first || draftRoute;
+    if (route) for (const [select, value] of [[target, route.target], [agent, route.agent], [project, route.project]]) {
+      select.replaceChildren();
+      node('option', select).value = value;
+      select.value = value;
+    }
+    mode = 'ask';
+    prompt.value = due.value = '';
+    prompt.setCustomValidity('');
+    due.setCustomValidity('');
+    retry = notice = null;
+    window.inventoryUI.reset();
+    render();
+    prompt.focus({preventScroll: true});
+  }
+
+  function renderConversations() {
+    const threads = new Map();
+    for (const job of snapshot?.jobs || []) {
+      const id = job.thread || job.id;
+      if (!threads.has(id)) threads.set(id, threadJobs(id));
+    }
+    const focused = conversations.contains(document.activeElement) ? document.activeElement.dataset.thread : null;
+    conversations.replaceChildren();
+    for (const [id, jobs] of threads) {
+      const last = jobs[jobs.length - 1];
+      const state = jobs.some(job => activeStates.includes(job.status)) ? 'working' :
+        last.status === 'done' && (last.mode || 'task') === 'task' ? 'reviewing' : 'tasks';
+      if (state !== filter) continue;
+      const button = node('button', conversations, 'rq-conversation');
+      button.type = 'button';
+      button.dataset.thread = id;
+      button.setAttribute('aria-pressed', String(selectedThread === id));
+      node('strong', button).textContent = jobs[0].prompt;
+      node('small', button).textContent = [agents[last.agent], last.project, t(...states[last.status])].join(' · ');
+      button.onclick = () => selectThread(id);
+      if (focused === id) button.focus({preventScroll: true});
+    }
+    for (const button of root.querySelectorAll('[data-filter]')) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+    empty.hidden = !!conversations.children.length;
+    threadTitle.textContent = selectedThread ? threadJobs()[0]?.prompt || t('Hội thoại không còn khả dụng', 'Conversation unavailable') : t('Bắt đầu từ một ý tưởng', 'Start with an idea');
+  }
+
   function makeCard(id) {
     const card = node('article', null, 'rq-card');
     const top = node('div', card, 'rq-top');
@@ -274,6 +368,7 @@
     const title = node('h3', card);
     const meta = node('p', card, 'rq-meta');
     const details = node('details', card);
+    details.open = true;
     const summary = node('summary', details);
     const link = node('a', details, 'rq-link');
     link.target = '_blank';
@@ -282,27 +377,27 @@
     const usage = node('p', details, 'rq-meta');
     const keep = node('button', details, 'rq-link');
     keep.type = 'button';
+    const suggestions = node('div', card, 'rq-suggestions');
     const stop = node('button', card, 'rq-stop');
     stop.type = 'button';
     stop.onclick = () => mutate({action: 'cancel', id});
-    return {card, route, status, title, meta, summary, link, output, usage, stop, keep};
+    return {card, route, status, title, meta, summary, link, output, usage, stop, keep, suggestions};
   }
 
   function renderJobs() {
-    empty.hidden = !snapshot || !!snapshot.jobs.length;
     if (!snapshot) return;
     const locale = t('vi-VN', 'en-US');
     const date = new Intl.DateTimeFormat(locale, {dateStyle: 'short', timeStyle: 'short'});
     const cost = new Intl.NumberFormat(locale, {style: 'currency', currency: 'USD', maximumFractionDigits: 8});
     const ids = new Set();
     let position = 0;
-    for (const job of snapshot.jobs) {
+    for (const job of threadJobs()) {
       ids.add(job.id);
       const row = cards.get(job.id) || makeCard(job.id);
       cards.set(job.id, row);
       if (list.children[position] !== row.card) list.insertBefore(row.card, list.children[position] || null);
       position++;
-      row.route.textContent = [machines[job.target], agents[job.agent], job.project].join(' / ');
+      row.route.textContent = (job.mode === 'ask' ? t('Hỏi đáp', 'Ask') : job.mode === 'plan' ? t('Tách việc', 'Plan') : t('Giao việc', 'Task')) + ' · ' + [machines[job.target], agents[job.agent], job.project].join(' / ');
       row.title.textContent = job.prompt;
       row.status.textContent = t(...states[job.status]);
       row.status.dataset.status = job.status;
@@ -334,6 +429,21 @@
       row.keep.hidden = job.status !== 'done' || !job.output.trim() || !noteProjects.has(job.project);
       row.keep.textContent = t('Đề xuất ghi chú', 'Propose note');
       row.keep.onclick = () => window.inventoryUI.suggest(job.output, 'Job ' + job.id, job.project);
+      row.suggestions.replaceChildren();
+      for (const suggestion of job.mode === 'plan' && job.status === 'done' ? job.suggestions || [] : []) {
+        const button = node('button', row.suggestions, 'rq-suggestion');
+        button.type = 'button';
+        button.textContent = t('Giao việc: ', 'Use as task: ') + suggestion;
+        button.disabled = writing || threadJobs().some(item => activeStates.includes(item.status));
+        button.onclick = () => {
+          if (prompt.value.trim() && !confirm(t('Thay tin nhắn chưa gửi?', 'Replace the unsent message?'))) return;
+          prompt.value = suggestion;
+          prompt.setCustomValidity('');
+          mode = 'task';
+          renderControls();
+          prompt.focus();
+        };
+      }
       row.stop.hidden = !['queued', 'running'].includes(job.status);
       row.stop.disabled = writing;
       row.stop.textContent = job.status === 'queued' ? t('Hủy tác vụ', 'Cancel job') : t('Dừng tác vụ', 'Stop job');
@@ -348,12 +458,17 @@
 
   function render() {
     renderControls();
+    renderConversations();
     renderJobs();
   }
 
   function create(event) {
     event.preventDefault();
     if (submit.disabled) return;
+    if (['/break', 'break ra task', 'break ra tasks', 'tách việc', 'chia thành task', 'tách thành task', 'break into tasks'].includes(prompt.value.trim().toLowerCase())) {
+      mode = 'plan';
+      renderControls();
+    }
     const start = due.value ? Math.floor(new Date(due.value).getTime() / 1000) : 0;
     const now = Math.floor(Date.now() / 1000);
     if (due.value && (!Number.isInteger(start) || start <= now || start > now + scheduleWindow)) {
@@ -362,7 +477,12 @@
     if (!prompt.value.trim()) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
     if (!form.reportValidity()) return;
     const payload = {action: 'create', target: target.value, agent: agent.value, project: project.value,
-      prompt: prompt.value.trim(), notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};
+      prompt: prompt.value.trim(), mode, notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};
+    const jobs = threadJobs();
+    if (selectedThread) {
+      payload.thread = selectedThread;
+      payload.after = jobs[jobs.length - 1]?.id;
+    }
     const key = JSON.stringify(payload);
     if (retry?.key !== key) {
       const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -409,8 +529,14 @@
             target: payload.target, agent: payload.agent, project: payload.project
           }));
         } catch (_) {}
+        if (!selectedThread) {
+          draftRoute = {target: payload.target, agent: payload.agent, project: payload.project};
+          selectedThread = snapshot.jobs.find(job => job.id === payload.id)?.thread || payload.id;
+        }
         window.inventoryUI.reset();
         prompt.value = due.value = '';
+        mode = 'ask';
+        filter = 'working';
         retry = null;
         notice = {message: ['Đã thêm tác vụ.', 'Job queued.']};
       } else {

@@ -50,7 +50,7 @@ def test_large_wallpaper_in_chrome(tmp_path):
         applyAppearance({lang:'en', wallpaper:data});
         const hasImage = selector => getComputedStyle(document.querySelector(selector)).backgroundImage.includes(data);
         const ok = document.querySelector('#remote-view .rq-budget')?.textContent.includes('0 / 120')
-          && document.querySelector('#remote-view > form select')?.value === 'pc'
+          && document.querySelector('#remote-view .rq-composer select')?.value === 'pc'
           && hasImage('#wallpaper') && hasImage('.swatch');
         showImage('wallpaper', '');
         if (ok && !hasImage('#wallpaper') && !hasImage('.swatch')) document.title = 'wallpaper passed';
@@ -680,7 +680,10 @@ def test_composer_in_chrome(tmp_path):
         budget:{used:0, limit:120}, items:[], projects:['scratch']};
       window.fetch = async (_, options) => {
         const body = JSON.parse(options?.body || '{}');
-        if (body.action === 'create') window.created = body;
+        if (body.action === 'create') {
+          window.created = body;
+          window.fixture.jobs = [{...body, thread:body.id, status:'done', created:1, output:'Fixture reply'}];
+        }
         return {ok:true, json:async () => window.fixture};
       };
     </script>""")
@@ -688,7 +691,7 @@ def test_composer_in_chrome(tmp_path):
     page.write_text(html.replace("</body>", """<script>
       addEventListener('load', async () => {
         await new Promise(resolve => setTimeout(resolve, 100));
-        const form = document.querySelector('#remote-view > form');
+        const form = document.querySelector('#remote-view .rq-composer');
         const [target, agent, project] = form.querySelectorAll('select');
         const prompt = form.querySelector('textarea');
         const due = form.querySelector('[type=datetime-local]');
@@ -696,7 +699,7 @@ def test_composer_in_chrome(tmp_path):
         check(form.querySelector('label').contains(prompt));
         check(target.value === 'hub' && agent.value === 'claude');
         localStorage.removeItem('workspace.job-route');
-        check(!form.querySelector('.rq-settings').open);
+        check(!form.querySelector('.rq-settings:not(.rq-destination)').open);
         project.add(new Option('Removed project', 'removed'));
         project.value = 'removed';
         project.dispatchEvent(new Event('change', {bubbles:true}));
@@ -708,12 +711,12 @@ def test_composer_in_chrome(tmp_path):
         const runtime = form.querySelector('[type=number]');
         runtime.value = '0';
         form.requestSubmit();
-        check(!window.created && form.querySelector('.rq-settings').open);
+        check(!window.created && form.querySelector('.rq-settings:not(.rq-destination)').open);
         runtime.value = '5';
-        form.querySelector('.rq-settings').open = false;
+        form.querySelector('.rq-settings:not(.rq-destination)').open = false;
         due.value = '2020-01-01T12:00';
         form.requestSubmit();
-        check(!window.created && !due.checkValidity() && form.querySelector('.rq-settings').open);
+        check(!window.created && !due.checkValidity() && form.querySelector('.rq-settings:not(.rq-destination)').open);
         due.value = '';
         form.dispatchEvent(new Event('input', {bubbles:true}));
         form.requestSubmit();
@@ -721,6 +724,7 @@ def test_composer_in_chrome(tmp_path):
         check(window.created.target === 'hub' && window.created.notes.length === 0);
         check(JSON.parse(localStorage.getItem('workspace.job-route')).target === 'hub');
         check(prompt.value === '' && due.value === '');
+        document.querySelector('.rq-new').click();
         window.fixture.targets.hub.agents = ['gemini'];
         window.remote.close(); window.remote.open();
         await new Promise(resolve => setTimeout(resolve, 100));

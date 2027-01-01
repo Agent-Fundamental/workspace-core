@@ -1,0 +1,83 @@
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+
+def test_conversation_ui_in_chrome(tmp_path):
+    chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    if not chrome:
+        pytest.skip("Requires Chrome or Chromium")
+    web = Path(__file__).resolve().parents[1] / "web"
+    html = (web / "index.html").read_text().replace('="/', '="' + web.as_uri() + '/')
+    html = html.replace("<head>", """<head><script>
+      document.documentElement.setAttribute('data-web','');
+      localStorage.removeItem('workspace.job-route');
+      const job = (id, status, mode, prompt) => ({id, thread:id, status, mode, prompt,
+        target:'pc', agent:'codex', project:'scratch', created:1, due:0, minutes:5,
+        output:'Fixture feedback', tokens:100, usd:0.01});
+      window.fixture = {jobs:[job('a'.repeat(32),'done','plan','Brainstorm a reading app'),
+        job('b'.repeat(32),'running','task','Build the outline'),
+        job('c'.repeat(32),'done','task','Review a draft')],
+        targets:{pc:{enabled:true,online:true,projects:['scratch'],agents:['codex']},
+          hub:{enabled:false,online:false,projects:['scratch'],agents:['claude']}},
+        budget:{used:15,limit:120},items:[],projects:['scratch']};
+      window.fixture.jobs[0].suggestions = ['Draft the home screen', 'Add a reading list'];
+      window.sent = [];
+      window.fetch = async (_, options) => {
+        const body = JSON.parse(options?.body || '{}');
+        if (body.action === 'create') {
+          window.sent.push(body);
+          window.fixture.jobs.unshift({...job(body.id,'queued',body.mode,body.prompt),
+            ...body, thread:body.thread || body.id, created:2, output:''});
+        }
+        return {ok:true,json:async()=>window.fixture};
+      };
+    </script>""")
+    html = html.replace("</body>", """<script>
+      addEventListener('load', async () => {
+        const wait = () => new Promise(resolve => setTimeout(resolve,100));
+        const check = (value, message) => { if (!value) throw Error(message); };
+        await wait();
+        const form = document.querySelector('.rq-composer');
+        const prompt = form.querySelector('textarea');
+        const submit = form.querySelector('[type=submit]');
+        const route = form.querySelectorAll('select');
+        check(form.querySelector('.rq-modes button').getAttribute('aria-pressed') === 'true','default ask');
+        document.querySelector('[data-filter=reviewing]').click();
+        check(document.querySelectorAll('.rq-conversation').length === 1,'review filter');
+        document.querySelector('.rq-conversation').click();
+        check(document.querySelector('.rq-list pre').textContent === 'Fixture feedback','visible output');
+        check([...route].every(select => select.disabled),'fixed route');
+        prompt.value = 'Please explain the tradeoff';
+        form.requestSubmit();
+        await wait();
+        check(window.sent[0].mode === 'ask' && window.sent[0].thread === 'c'.repeat(32)
+          && window.sent[0].after === 'c'.repeat(32),'followup payload');
+        check(submit.disabled && prompt.disabled,'active thread locked');
+        document.querySelector('.rq-new').click();
+        check(!prompt.disabled && !route[0].disabled,'new chat unlocks');
+        document.querySelector('[data-filter=tasks]').click();
+        document.querySelector('.rq-conversation').click();
+        document.querySelector('.rq-suggestion').click();
+        check(prompt.value === 'Draft the home screen' && window.sent.length === 1,'draft only');
+        check(form.querySelectorAll('.rq-modes button')[1].getAttribute('aria-pressed') === 'true','task conversion');
+        form.requestSubmit();
+        await wait();
+        check(window.sent[1].mode === 'task' && window.sent[1].after === 'a'.repeat(32),'converted task');
+        document.querySelector('.rq-new').click();
+        prompt.value = '/break';
+        form.requestSubmit();
+        await wait();
+        check(window.sent[2].mode === 'plan' && !window.sent[2].thread && !window.sent[2].after,'new plan command');
+        document.title = 'conversation passed';
+      });
+    </script></body>""")
+    page = tmp_path / "conversation.html"
+    page.write_text(html)
+    result = subprocess.run([chrome, "--headless", "--disable-background-networking",
+                             f"--user-data-dir={tmp_path / 'chrome'}", "--virtual-time-budget=3000",
+                             "--dump-dom", page.as_uri()], capture_output=True, timeout=30, check=True)
+    assert b"<title>conversation passed</title>" in result.stdout
