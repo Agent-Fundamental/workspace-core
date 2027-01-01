@@ -45,18 +45,21 @@ def valid(token, digest):
 
 
 def web_library(db, data):
+    snapshot = data == {"action": "snapshot"}
     result = desk.library(db)
     result["blog"] = bool(desk.delivery.REPO and os.environ.get("GH_TOKEN"))
     if result["knowledge"] or any((desk.runner.DATA / f"{name}.md").exists()
                                   for name in ("profile", "sources", "pending")):
+        if snapshot:
+            return {"revision": None, "files": {}}
         if data:
             raise desk.Conflict("This volume uses a file-based Library.")
         return dict(result, revision=None, filenames=[])
-    if data:
+    if data and not snapshot:
         if set(data) != {"action", "revision", "files"} or data["action"] != "sync":
             raise ValueError
         files = data["files"]
-        if type(data["revision"]) is not int or not isinstance(files, dict) or not 2 <= len(files) <= 32:
+        if type(data["revision"]) is not int or not isinstance(files, dict) or not 2 <= len(files) <= 8:
             raise ValueError
         if "profile.md" not in files:
             raise ValueError
@@ -73,6 +76,8 @@ def web_library(db, data):
         db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT revision, files FROM library WHERE slot=1").fetchone()
     revision, saved = (row[0], json.loads(row[1])) if row else (0, {})
+    if snapshot:
+        return {"revision": revision, "files": saved}
     if data:
         if data["revision"] != revision or (saved and saved.keys() != files.keys()):
             raise desk.Conflict("Library changed. Review the current files before syncing.")

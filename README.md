@@ -78,7 +78,7 @@ Update Web and workers independently. New workers report input, output and cache
 
 ## Personal Library
 
-An owner can update Profile and Notes together on Web. Use the same signed-in session and headers as the Web app. POST `{}` to `/api/library` to read the current `revision`. Review the files locally and submit the full selection to the same endpoint.
+An owner can update Profile and Notes together on Web. Use the same signed-in session and headers as the Web app. POST `{"action":"snapshot"}` to `/api/library` to compare the current `revision` and exact Markdown files with LF line endings. Review the files locally and submit the full selection of one profile and one to seven notes to the same endpoint.
 
 ```json
 {"action":"sync","revision":0,"files":{"profile.md":"# Profile\nPreferences","knowledge/writing.md":"# Writing\nStyle"}}

@@ -107,6 +107,8 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             (tmp_path / "profile.md").unlink()
             initial = (await user.post("/api/library", json=sync)).json()
             assert initial["revision"] == 1 and initial["profile"] == "# Owner\nPrivate profile"
+            snapshot = (await user.post("/api/library", json={"action": "snapshot"})).json()
+            assert snapshot == {"revision": 1, "files": {k: v.replace("\r\n", "\n") for k, v in files.items()}}
             sync["revision"] = 1
             assert (await user.post("/api/library", json=sync)).json()["revision"] == 1
             renamed = {"profile.md": files["profile.md"], "knowledge/new.md": "# New\nOther"}
