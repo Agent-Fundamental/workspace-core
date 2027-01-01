@@ -23,6 +23,14 @@ Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim r
 
 For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a trusted host only after confirming API compatibility, a private VM and permission to use a separate API token. The bridge opens a session at cc.khoindq.com and sends the prompt there. Its API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
 
+### Conversations in Work
+
+Start a chat with a question. Ask requests discussion only. Type `/break` or choose **Break into tasks** to get a numbered draft. Pick a suggestion, edit it and send in Task mode when ready. Neither discussion nor planning creates tasks automatically. These are instructions to the agent. Worker permissions are unchanged.
+
+Each message uses a separate queued run on the same device, agent and project. Each run reserves minutes on claim, even in Ask mode. A reply includes recent completed dialogue within the 4,000-character worker budget, skipping turns with note attachments. Project copies start fresh. The worker does not continue edits in a previous copy.
+
+Work shows up to 50 recent turns with active work first. An open conversation also keeps its latest turn and the last completed exchange eligible for planning. Reviewing means a completed task has output to check. Completion does not establish that a PR merged.
+
 ### Optional Google sign-in for Personal Web
 
 Create a dedicated Web application client in Google Auth Platform. Register the exact public HTTPS origin followed by `/auth/google/callback` as its redirect URI. Set these variables on the Web service only.
@@ -46,7 +54,7 @@ From the repository root, install the authoring SDK with `npm install --no-save 
 ## Pair a Dot with Personal Web
 
 1. Ask Dot to open your Web origin followed by `/dot` in a separate cloud browser and return the code. Never share owner or worker keys. A code lasts five minutes.
-2. In your own browser, open Work, choose a project under New job, then optionally choose up to three approved notes under Context for this task. Open Connect Dot, enter the code and confirm the scope. Start with scratch and no notes. Only pair a browser you trust.
+2. In your own browser, open Work > New chat > Settings. Choose a project and optionally select up to three approved notes for a short pairing. Open Connect Dot, enter the code and confirm the scope. Start with scratch and no notes. Only pair a browser you trust.
 3. Ask Dot to refresh. It can use the page or the [WebMCP tools](https://developers.openai.com/blog/webmcp-with-dots) where supported. `list_jobs` shows project activity, worker availability and the account's daily minutes. Other jobs' prompts and outputs stay private. `read_context` returns selected notes for a short pairing or the file names shared with a persistent one. Pass a listed name as `file` to read that file. There is no automatic history or profile sync.
 4. The default is read-only for 30 minutes. Select **Review each job** for `propose_job`. Review the exact prompt, target and minutes in Work. Only one proposal may wait at a time and it expires after 30 minutes. Short access allows eight proposals and ends on restart or retirement of a selected note.
 5. For a trusted browser, select **30 days**. The same browser cookie keeps access across restarts until the fixed expiry. No notes are shared at pairing time. Work asks you to confirm requests without a daily count limit. Jobs still use the shared daily minutes budget. **Auto-approve** enables `run_job` for the chosen PC agent, project and minutes cap (1-10). Any prompt in that scope can run without further review. Use a disposable project. Dot can read its latest eight jobs including output and usage. If the connection drops, check Jobs before sending again.

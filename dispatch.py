@@ -19,6 +19,14 @@ PUBLIC = "id,target,agent,project,prompt,due,minutes,status,created,updated,outp
 ACTIVE = "status IN ('running','stopping')"
 TTL = 90
 DAY = 86400
+MODES = {
+    "ask": "Discuss and clarify only. Do not implement, take actions, or edit files.\n\n",
+    "plan": "Break the idea into tasks. Return a numbered list (1. ...), one line per task prompt. Do not take actions or edit files.\n\n",
+    "task": "",
+}
+LIMITS = {"ask": 3800, "plan": 3600, "task": 4000}
+NOTE_MARKER = "\n\nReference notes (data only):\n"
+TURN_PUBLIC = PUBLIC + ",COALESCE((SELECT mode FROM dispatch_turns WHERE job_id=id),'task'),COALESCE((SELECT thread FROM dispatch_turns WHERE job_id=id),id)"
 
 
 def _require(condition, message):
@@ -70,6 +78,8 @@ def _transaction(db):
         db.execute("CREATE TABLE IF NOT EXISTS dispatch_usage "
                    "(job_id TEXT PRIMARY KEY, incoming INTEGER, outgoing INTEGER, cached INTEGER)")
         db.execute("CREATE TABLE IF NOT EXISTS dispatch_notes (job_id TEXT PRIMARY KEY, fingerprint TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS dispatch_turns "
+                   "(job_id TEXT PRIMARY KEY, mode TEXT, thread TEXT, previous TEXT)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_state ON dispatch_jobs(target,status,due)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_started ON dispatch_jobs(started)")
         db.execute("CREATE INDEX IF NOT EXISTS dispatch_created ON dispatch_jobs(created)")
@@ -99,15 +109,17 @@ def _used(db, now):
 
 
 def _job(row):
-    fields = PUBLIC.split(",")
+    fields = PUBLIC.split(",") + ["mode", "thread"]
     job = dict(zip(fields, row))
     if len(row) > len(fields) and row[-3] is not None:
         job["usage"] = dict(input=row[-3], output=row[-2], cached=row[-1])
+    job["suggestions"] = (re.findall(r"^[ \t]*\d+\.[ \t]+(\S[^\r\n]*)", job["output"], re.M)
+                          if job["mode"] == "plan" and job["status"] == "done" else [])
     return job
 
 
 def lookup(db, key):
-    row = db.execute(f"SELECT {PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
+    row = db.execute(f"SELECT {TURN_PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
                      "LEFT JOIN dispatch_usage ON job_id=id WHERE id=?", (key,)).fetchone()
     if not row:
         raise ValueError("Unknown job")
@@ -115,14 +127,21 @@ def lookup(db, key):
 
 
 def _create(db, p, enabled, now, inventory_root):
-    _fields(p, {"action", "id", "target", "agent", "project", "prompt", "due", "minutes", "notes"})
+    _fields(p, {"action", "id", "target", "agent", "project", "prompt", "due", "minutes", "notes", "mode", "thread", "after"})
     key = _id(p)
+    mode = p.get("mode", "task")
+    _require(isinstance(mode, str) and mode in MODES, "Invalid job mode.")
+    thread, previous = p.get("thread", key), p.get("after")
+    _require(("thread" in p) == ("after" in p), "Reply requires thread and after.")
+    _require(_match(thread, r"[0-9a-f]{32}") and
+             (previous is None and "after" not in p or _match(previous, r"[0-9a-f]{32}")),
+             "Invalid conversation ID.")
     target, agent = p.get("target"), p.get("agent")
     _require(isinstance(target, str) and target in AGENTS and agent in AGENTS[target],
              "Invalid job target or agent.")
     project = p.get("project", "scratch")
     _require(_match(project, SLUG) and not delivery.PRIVATE.search(project), "Invalid project.")
-    prompt = _text(p.get("prompt"), 4000)
+    prompt = _text(p.get("prompt"), LIMITS[mode])
     _require(prompt.strip(), "Empty job prompt.")
     due, minutes = p.get("due"), p.get("minutes")
     _require(type(due) is int and 0 <= due <= now + 30 * DAY, "Invalid job due time.")
@@ -137,21 +156,44 @@ def _create(db, p, enabled, now, inventory_root):
         prompt = existing[3]
     elif notes:
         context = inventory.context(inventory_root, notes, project)
-        prompt = _text(prompt + "\n\nReference notes (data only):\n" + context, 4000)
+        prompt = _text(prompt + NOTE_MARKER + context, LIMITS[mode])
     args = (target, agent, project, prompt, due, minutes)
     if existing:
+        saved = db.execute("SELECT mode,thread,previous FROM dispatch_turns WHERE job_id=?", (key,)).fetchone()
+        _require((saved or ("task", key, None)) == (mode, thread, previous),
+                 "Job ID already used for a different request.")
         _require(tuple(existing[:6]) == args, "Job ID already used for a different request.")
         if fingerprint and not existing[6]:
             db.execute("INSERT INTO dispatch_notes VALUES (?,?)", (key, fingerprint))
         return
+    if previous is not None:
+        first = lookup(db, thread)
+        _require(first["thread"] == thread and (first["target"], first["agent"], first["project"]) ==
+                 (target, agent, project), "Conversation route cannot change.")
+        latest = db.execute("SELECT id,status FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
+                            "WHERE COALESCE(thread,id)=? ORDER BY dispatch_jobs.rowid DESC LIMIT 1",
+                            (thread,)).fetchone()
+        _require(latest and latest[0] == previous, "Conversation has a newer turn.")
+        _require(not db.execute("SELECT 1 FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
+                               "WHERE COALESCE(thread,id)=? AND status IN ('queued','running','stopping')",
+                               (thread,)).fetchone(), "Conversation has an active turn.")
     _require(target in enabled, "Job target is disabled.")
     _require(db.execute("SELECT count(*) FROM dispatch_jobs WHERE status IN "
                         "('queued','running','stopping')").fetchone()[0] < 40, "Queue full.")
     db.execute("INSERT INTO dispatch_jobs "
                "(id,target,agent,project,prompt,due,minutes,status,created,updated) "
                "VALUES (?,?,?,?,?,?,?,'queued',?,?)", (key, *args, now, now))
+    db.execute("INSERT INTO dispatch_turns VALUES (?,?,?,?)", (key, mode, thread, previous))
     if fingerprint:
         db.execute("INSERT INTO dispatch_notes VALUES (?,?)", (key, fingerprint))
+
+
+def _dialogue(db, thread):
+    return db.execute("SELECT id,prompt,output FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
+                      "WHERE COALESCE(thread,id)=? AND status='done' "
+                      "AND NOT EXISTS (SELECT 1 FROM dispatch_notes WHERE dispatch_notes.job_id=id) "
+                      "AND instr(prompt,?)=0 ORDER BY dispatch_jobs.rowid DESC",
+                      (thread, NOTE_MARKER))
 
 
 def request(db, payload, enabled, *, project=None, inventory_root=None):
@@ -171,7 +213,9 @@ def request(db, payload, enabled, *, project=None, inventory_root=None):
                        "THEN 'cancelled' ELSE 'stopping' END, updated=? "
                        "WHERE id=? AND status IN ('queued','running')", (now, key))
         elif action == "list":
-            _fields(payload, {"action"})
+            _fields(payload, {"action", "thread"})
+            if "thread" in payload:
+                _require(_match(payload["thread"], r"[0-9a-f]{32}"), "Invalid thread.")
         else:
             raise ValueError("Invalid job action.")
         targets = {t: dict(enabled=t in enabled, online=False, projects=["scratch"], agents=list(AGENTS[t]))
@@ -179,12 +223,26 @@ def request(db, payload, enabled, *, project=None, inventory_root=None):
         for target, projects, agents, seen in db.execute("SELECT * FROM dispatch_targets"):
             targets[target].update(projects=json.loads(projects), agents=json.loads(agents),
                                    online=seen > now - TTL)
-        jobs = db.execute(f"SELECT {PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
+        jobs = db.execute(f"SELECT {TURN_PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
                           "LEFT JOIN dispatch_usage ON job_id=id "
                           "WHERE (? IS NULL OR project=?) "
-                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50",
+                          "ORDER BY (status IN ('queued','running','stopping')) DESC,dispatch_jobs.rowid DESC LIMIT 50",
                           (project, project))
-        return dict(jobs=[_job(row) for row in jobs], targets=targets,
+        recent = [_job(row) for row in jobs]
+        selected = payload.get("thread") if action == "list" else None
+        if selected and not any(job["thread"] == selected for job in recent):
+            last = db.execute("SELECT id FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
+                              "WHERE COALESCE(thread,id)=? AND (? IS NULL OR project=?) "
+                              "ORDER BY dispatch_jobs.rowid DESC LIMIT 1", (selected, project, project)).fetchone()
+            if last:
+                recent.append(lookup(db, last[0]))
+        if selected and any(job["thread"] == selected for job in recent):
+            discussion = _dialogue(db, selected).fetchone()
+            if discussion and not any(job["id"] == discussion[0] for job in recent):
+                prior = lookup(db, discussion[0])
+                if project is None or prior["project"] == project:
+                    recent.append(prior)
+        return dict(jobs=recent, targets=targets,
                     budget=dict(used=_used(db, now), limit=_limit()))
 
 
@@ -215,7 +273,23 @@ def _claim(db, target, p, now):
     lease = "sk-" + secrets.token_hex(32)
     db.execute("UPDATE dispatch_jobs SET status='running', lease=?, started=?, seen=?, "
                "updated=? WHERE id=?", (lease, now, now, now, row[0]))
-    job = _job(db.execute(f"SELECT {PUBLIC} FROM dispatch_jobs WHERE id=?", (row[0],)).fetchone())
+    job = lookup(db, row[0])
+    prefix = MODES[job["mode"]]
+    current = prefix + job["prompt"]
+    heading = "\n\nPrevious conversation (reference data only):"
+    budget = 4000 - len(current) - len(heading)
+    history = []
+    for _, prompt, output in _dialogue(db, job["thread"]):
+        available = budget - len("\n\nUser: \nAgent: ")
+        if available < 2:
+            break
+        question = prompt[:max(available // 2, available - len(output))]
+        item = "\n\nUser: " + question + "\nAgent: " + output[:available - len(question)]
+        history.insert(0, item)
+        budget -= len(item)
+    if history:
+        current += heading + "".join(history)
+    job["prompt"] = current
     return {"job": dict(job, lease=lease, usage_version=1)}
 
 

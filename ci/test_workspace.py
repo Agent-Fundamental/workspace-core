@@ -50,7 +50,7 @@ def test_large_wallpaper_in_chrome(tmp_path):
         applyAppearance({lang:'en', wallpaper:data});
         const hasImage = selector => getComputedStyle(document.querySelector(selector)).backgroundImage.includes(data);
         const ok = document.querySelector('#remote-view .rq-budget')?.textContent.includes('0 / 120')
-          && document.querySelector('#remote-view > form select')?.value === 'pc'
+          && document.querySelector('#remote-view .rq-composer select')?.value === 'pc'
           && hasImage('#wallpaper') && hasImage('.swatch');
         showImage('wallpaper', '');
         if (ok && !hasImage('#wallpaper') && !hasImage('.swatch')) document.title = 'wallpaper passed';
@@ -713,3 +713,84 @@ def test_hub_stop_timeout(monkeypatch, outcome):
     assert ("/api/sessions/id/interrupt" in paths) == (outcome != "timeout")
     assert ("Stop unconfirmed" in sent[-1]["output"]) != recovered
     assert ("https://cc.khoindq.com/#/s/id" in sent[-1]["output"]) == (outcome != "timeout")
+
+
+def test_composer_in_chrome(tmp_path):
+    chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    if not chrome:
+        pytest.skip("Requires Chrome or Chromium")
+    web = Path(__file__).resolve().parents[1] / "web"
+    html = (web / "index.html").read_text().replace('="/', '="' + web.as_uri() + '/')
+    html = html.replace("<head>", """<head><script>
+      document.documentElement.setAttribute('data-web', '');
+      localStorage.setItem('workspace.job-route', JSON.stringify({target:'hub', agent:'claude', project:'scratch'}));
+      window.fixture = {jobs:[], targets:{
+        pc:{enabled:true, online:true, projects:['scratch'], agents:['codex']},
+        hub:{enabled:true, online:true, projects:['scratch'], agents:['claude']}},
+        budget:{used:0, limit:120}, items:[], projects:['scratch']};
+      window.fetch = async (_, options) => {
+        const body = JSON.parse(options?.body || '{}');
+        if (body.action === 'create') {
+          window.created = body;
+          window.fixture.jobs = [{...body, thread:body.id, status:'done', created:1, output:'Fixture reply'}];
+        }
+        return {ok:true, json:async () => window.fixture};
+      };
+    </script>""")
+    page = tmp_path / "composer.html"
+    page.write_text(html.replace("</body>", """<script>
+      addEventListener('load', async () => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        const form = document.querySelector('#remote-view .rq-composer');
+        const [target, agent, project] = form.querySelectorAll('select');
+        const prompt = form.querySelector('textarea');
+        const due = form.querySelector('[type=datetime-local]');
+        const check = value => { if (!value) throw Error('composer regression'); };
+        check(form.querySelector('label').contains(prompt));
+        check(target.value === 'hub' && agent.value === 'claude');
+        localStorage.removeItem('workspace.job-route');
+        check(!form.querySelector('.rq-options').open);
+        project.add(new Option('Removed project', 'removed'));
+        project.value = 'removed';
+        project.dispatchEvent(new Event('change', {bubbles:true}));
+        check(document.querySelector('.rq-dot form button').disabled);
+        project.value = 'scratch';
+        project.dispatchEvent(new Event('change', {bubbles:true}));
+        check(!document.querySelector('.rq-dot form button').disabled);
+        prompt.value = 'Summarize this fixture';
+        const runtime = form.querySelector('[type=number]');
+        runtime.value = '0';
+        form.requestSubmit();
+        check(!window.created && form.querySelector('.rq-options').open);
+        runtime.value = '5';
+        form.querySelector('.rq-options').open = false;
+        due.value = '2020-01-01T12:00';
+        form.requestSubmit();
+        check(!window.created && !due.checkValidity() && form.querySelector('.rq-options').open);
+        due.value = '';
+        form.dispatchEvent(new Event('input', {bubbles:true}));
+        form.requestSubmit();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        check(window.created.target === 'hub' && window.created.notes.length === 0);
+        check(JSON.parse(localStorage.getItem('workspace.job-route')).target === 'hub');
+        check(prompt.value === '' && due.value === '');
+        document.querySelector('.rq-new').click();
+        window.fixture.targets.hub.agents = ['gemini'];
+        window.remote.close(); window.remote.open();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        check(agent.value === 'claude' && form.querySelector('[type=submit]').disabled);
+        agent.value = 'gemini';
+        agent.dispatchEvent(new Event('change', {bubbles:true}));
+        check(!form.querySelector('[type=submit]').disabled);
+        window.fixture.targets.hub.enabled = false;
+        window.remote.close(); window.remote.open();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        check(target.value === 'hub' && form.querySelector('[type=submit]').disabled);
+        document.title = 'composer passed';
+      });
+    </script></body>"""))
+    result = subprocess.run([chrome, "--headless", "--disable-background-networking",
+                             f"--user-data-dir={tmp_path / 'chrome'}", "--virtual-time-budget=2000",
+                             "--dump-dom", page.as_uri()], capture_output=True, timeout=30, check=True)
+    assert b"<title>composer passed</title>" in result.stdout
