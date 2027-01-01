@@ -4,6 +4,7 @@ h1 { font:normal 44px Georgia,serif; letter-spacing:-1px; }
 form { display:grid; gap:12px; }
 input,button { min-width:0; border:1px solid #b8bdb8; border-radius:15px; padding:14px; font:inherit; }
 button { background:#253d35; color:white; cursor:pointer; }
+#google { width:100%; margin-bottom:24px; background:white; color:#22332e; }
 [role=alert] { min-height:2em; color:#742623; }
 [hidden] { display: none; }
 #code { font: 1rem/1.5 monospace; overflow-wrap: anywhere; user-select: all; }

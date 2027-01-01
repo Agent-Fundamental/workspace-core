@@ -77,6 +77,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
     async def run(restart):
         transport = httpx.ASGITransport(app=gateway.create())
         async with httpx.AsyncClient(transport=transport, base_url=origin, headers=headers) as user:
+            assert 'id="google" hidden' in (await user.get("/")).text
             assert (await user.post("/api/library", json={})).status_code == 401
             assert (await user.post("/api/login", json={"key": keys["pc"]})).status_code == 401
             login = await user.post("/api/login", json={"key": keys["owner"]})
