@@ -92,6 +92,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
                 assert result.json()["draft"]["body"] == "Example"
                 library = (await user.post("/api/library", json={})).json()
                 assert library["revision"] == 2 and library["profile"] == "# Owner\nUpdated"
+                assert library["filenames"] == ["knowledge/code.md", "profile.md"]
                 assert library["knowledge"] == [{"title": "Code", "body": "Private rules"}]
                 return
             files = {"profile.md": "# Owner\nPrivate profile", "knowledge/code.md": "# Code\n\nPrivate rules\n"}
@@ -99,7 +100,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             for invalid in ({"sources.md": "# Sources\nPrivate"}, {"knowledge/../private.md": "# Data\nValue"},
                             {"profile.md": "# Owner\n" + keys["pc"]}, {"knowledge/code.md": "# Empty"}):
                 assert (await user.post("/api/library", json=dict(sync, files=files | invalid))).status_code == 400
-            (tmp_path / "profile.md").write_text("On disk")
+            (tmp_path / "profile.md").touch()
             assert (await user.post("/api/library", json=sync)).status_code == 409
             (tmp_path / "profile.md").unlink()
             assert (await user.post("/api/library", json=sync)).json()["revision"] == 1

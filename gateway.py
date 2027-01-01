@@ -61,7 +61,7 @@ def web_library(db, data):
             note = desk.library_note(dispatch._text(raw, 64000))
             if not raw.startswith("# ") or not note["title"].strip() or not note["body"]:
                 raise ValueError
-        if result["profile"] or result["knowledge"]:
+        if (desk.runner.DATA / "profile.md").exists() or result["knowledge"]:
             raise desk.Conflict("This volume uses a file-based Library.")
         db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT revision, files FROM library WHERE slot=1").fetchone()
@@ -77,7 +77,7 @@ def web_library(db, data):
     if saved:
         result["profile"] = saved["profile.md"]
         result["knowledge"] = [desk.library_note(saved[name]) for name in sorted(saved) if name != "profile.md"]
-    return dict(result, revision=revision)
+    return dict(result, revision=revision, filenames=sorted(saved))
 
 
 def run(path, data, enabled):
