@@ -23,6 +23,16 @@ Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim r
 
 For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a trusted host only after confirming API compatibility, a private VM and permission to use a separate API token. The bridge opens a session at cc.khoindq.com and sends the prompt there. Its API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
 
+### Optional Google sign-in for Personal Web
+
+Create a dedicated Web application client in Google Auth Platform. Register the exact public HTTPS origin followed by `/auth/google/callback` as its redirect URI. Set these variables on the Web service only.
+
+- `WORKSPACE_GOOGLE_CLIENT_ID` - the new web client ID
+- `WORKSPACE_GOOGLE_CLIENT_SECRET` - its private secret
+- `WORKSPACE_GOOGLE_OWNER_EMAIL` - one exact Gmail address allowed to sign in
+
+Google sign-in requests only `openid email`. The server checks the signed Google identity, verified address and one-time browser challenge. A login attempt expires after five minutes. Both login methods start the same 12-hour owner session. Keep the owner key for recovery. Remove all three variables to disable Google sign-in. Changing these variables and restarting Web ends owner sessions and leaves persistent Dot pairing intact.
+
 ### Railway configuration
 
 The [Railway IaC file](.railway/railway.ts) manages the `workspace-web` service and its 5 GB volume in Singapore. Set secrets and the HTTPS domain in Railway. Before adopting this file for an existing deployment, match the project, service, volume name, size and region to that deployment. Back up the volume first.

@@ -5,6 +5,7 @@
 !dispatch.py
 !dot.py
 !gateway.py
+!google_login.py
 !hub.py
 !inventory.py
 !modes.py

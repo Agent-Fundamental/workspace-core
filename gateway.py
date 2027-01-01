@@ -18,6 +18,7 @@ from starlette.routing import Route
 import desk
 import dispatch
 import dot
+import google_login
 
 COOKIE = "__Host-workspace"
 GUEST = "__Host-workspace-dot"
@@ -77,6 +78,8 @@ def create():
     if ("owner" not in keys or len(set(keys.values())) != len(keys)
             or any(not re.fullmatch("[a-f0-9]{64}", v) for v in keys.values())):
         raise ValueError("Configure separate key hashes with setup_keys.py.")
+    google = google_login.GoogleLogin(origin)
+    exchanges = asyncio.Semaphore(3)
     root = Path(os.environ.get("WORKSPACE_DATA", "/data"))
     if not root.is_absolute() or root.resolve() != root or root == Path("/") or desk.runner.ORG:
         raise ValueError("Web needs a dedicated absolute data directory.")
@@ -92,6 +95,14 @@ def create():
         dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
         access = dot.Access(db, json.dumps([origin, keys], sort_keys=True))
     sessions = {}
+
+    def sign_in(result):
+        token = secrets.token_urlsafe(32)
+        while len(sessions) >= 12:
+            sessions.pop(next(iter(sessions)))
+        sessions[token] = time.monotonic() + 43200
+        result.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="strict", max_age=43200)
+        return result
 
     def ready():
         try:
@@ -118,6 +129,21 @@ def create():
             return response({}, 403)
         cookie = req.cookies.get(COOKIE)
         signed_in = sessions.get(cookie, 0) > time.monotonic()
+        if google.client and req.method == "GET" and path == google_login.CALLBACK:
+            if exchanges.locked():
+                return response({}, 503)
+            try:
+                async with exchanges:
+                    name, *flow = google.consume(req.cookies, req.query_params)
+                    await run_in_threadpool(google.verify, *flow)
+            except Exception:
+                return Response('<meta charset="utf-8">Đăng nhập Google không thành công. <a href="/">Thử lại</a>',
+                                status_code=403, media_type="text/html", headers=HEADERS)
+            # A fresh same-site navigation sends the Strict owner cookie after Google's redirect.
+            result = Response('<meta http-equiv="refresh" content="0;url=/"><a href="/">Workspace</a>',
+                              media_type="text/html", headers=HEADERS)
+            result.delete_cookie(name, secure=True, httponly=True, samesite="lax")
+            return sign_in(result)
         if req.method == "GET" and path in ASSETS:
             asset, mime = ASSETS[path]
             if not signed_in and path not in PUBLIC:
@@ -127,6 +153,8 @@ def create():
             text = desk.read("web/" + asset)
             if asset == "index.html":
                 text = text.replace('<html lang="vi">', '<html lang="vi" data-web>')
+            if asset == "login.html" and google.client:
+                text = text.replace('id="google" hidden', 'id="google"')
             return Response(text, media_type=mime, headers=HEADERS)
         if req.method != "POST":
             return response({}, 404)
@@ -176,16 +204,19 @@ def create():
                 guest = req.cookies.get(GUEST, "") if path == "/dot/api" else None
                 return response(await run_in_threadpool(companion, data, guest))
             if path == "/api/login":
+                if google.client and data == {"method": "google"}:
+                    name, proof, url = google.begin()
+                    result = response({"url": url})
+                    previous = [k for k in req.cookies if re.fullmatch(google_login.COOKIE + r"[A-Za-z0-9_-]{43}", k)]
+                    for stale in previous[:-5]:
+                        result.delete_cookie(stale, secure=True, httponly=True, samesite="lax")
+                    result.set_cookie(name, proof, secure=True, httponly=True, samesite="lax",
+                                      max_age=google_login.LIFETIME)
+                    return result
                 if not valid(data.get("key"), keys["owner"]):
                     await asyncio.sleep(0.35)
                     return response({}, 401)
-                token = secrets.token_urlsafe(32)
-                while len(sessions) >= 12:
-                    sessions.pop(next(iter(sessions)))
-                sessions[token] = time.monotonic() + 43200
-                result = response({})
-                result.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="strict", max_age=43200)
-                return result
+                return sign_in(response({}))
             result = await run_in_threadpool(run, path, data, target if path == "/worker" else enabled)
             return response(result)
         except dot.Replaced:
