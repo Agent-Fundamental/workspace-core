@@ -31,7 +31,7 @@ picker.onchange = () => {
   statusLine.textContent = t('Đang mở...', 'Opening...');
   document.querySelector('main').replaceChildren(viewer);
   documentView = OfficeEngine.mount(viewer, {
-    src: file, name: file.name, style: {height:'100%'}, allowEdit:false, fileMenu:false,
+    src: file, name: file.name, style: {height:'100%'}, editable:false, allowSave:false, allowDownload:false, comments:false, fileMenu:false,
     worker: false,
     onError() { statusLine.textContent = t('Không đọc được tệp này.', 'This file could not be opened.'); },
     onLoad() { statusLine.textContent = file.name; }

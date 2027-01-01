@@ -17,7 +17,7 @@ def test_office_isolation():
     app = Path('web/office/app.js').read_text()
     assert 'worker: false' in app
     assert '25 * 1024 * 1024' in app
-    assert 'allowEdit:false' in app
+    assert 'editable:false' in app
     with pytest.raises(ValueError, match='checksum'):
         install_office.install(b'untrusted bundle')
 
@@ -34,7 +34,8 @@ const element = selector => elements[selector] ||= {dataset:{}, files:[], textCo
 let mounted = 0;
 const engine = {mount(node, options) {
   mounted++;
-  assert.equal(options.allowEdit, false);
+  assert.equal(options.editable, false);
+  assert.equal(options.comments, false);
   assert.equal(options.fileMenu, false);
   assert.equal(options.worker, false);
   return {destroy(){}};
