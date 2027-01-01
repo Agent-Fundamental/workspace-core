@@ -1,11 +1,12 @@
 """Google OpenID Connect for the single personal Web owner."""
 import base64
-from collections import deque
+from collections import OrderedDict
 from functools import partial
 import hashlib
 import os
 import re
 import secrets
+import time
 from urllib.parse import urlencode
 
 from cryptography.fernet import Fernet
@@ -26,7 +27,7 @@ class GoogleLogin:
         self.owner = os.getenv("WORKSPACE_GOOGLE_OWNER_EMAIL", "").lower()
         self.redirect = origin + CALLBACK
         self.cipher = Fernet(Fernet.generate_key())
-        self.consumed = deque(maxlen=256)
+        self.consumed = OrderedDict()
         if any((self.client, self.secret, self.owner)) and not (
             re.fullmatch(r"[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com", self.client)
             and self.secret.strip() and re.fullmatch(r"[a-z0-9.]+@gmail\.com", self.owner)
@@ -52,11 +53,13 @@ class GoogleLogin:
         state, nonce, verifier = self.cipher.decrypt(cookies[name].encode(), ttl=LIFETIME).decode().split(".")
         if state != states[0]:
             raise PermissionError
-        # Drop immediate replays locally. Google also enforces single-use authorization codes.
-        self.consumed.append(state)
         codes = query.getlist("code")
         if "error" in query or len(codes) != 1 or not 0 < len(codes[0]) <= 2048:
             raise PermissionError
+        now = time.time()
+        while self.consumed and next(iter(self.consumed.values())) < now:
+            self.consumed.popitem(last=False)
+        self.consumed[state] = now + LIFETIME
         return name, codes[0], nonce, verifier
 
     def verify(self, code, nonce, verifier):

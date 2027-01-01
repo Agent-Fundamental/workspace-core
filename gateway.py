@@ -79,6 +79,7 @@ def create():
             or any(not re.fullmatch("[a-f0-9]{64}", v) for v in keys.values())):
         raise ValueError("Configure separate key hashes with setup_keys.py.")
     google = google_login.GoogleLogin(origin)
+    exchanges = asyncio.Semaphore(3)
     root = Path(os.environ.get("WORKSPACE_DATA", "/data"))
     if not root.is_absolute() or root.resolve() != root or root == Path("/") or desk.runner.ORG:
         raise ValueError("Web needs a dedicated absolute data directory.")
@@ -129,9 +130,12 @@ def create():
         cookie = req.cookies.get(COOKIE)
         signed_in = sessions.get(cookie, 0) > time.monotonic()
         if google.client and req.method == "GET" and path == google_login.CALLBACK:
+            if exchanges.locked():
+                return response({}, 503)
             try:
-                name, *flow = google.consume(req.cookies, req.query_params)
-                await run_in_threadpool(google.verify, *flow)
+                async with exchanges:
+                    name, *flow = google.consume(req.cookies, req.query_params)
+                    await run_in_threadpool(google.verify, *flow)
             except Exception:
                 return Response('<meta charset="utf-8">Đăng nhập Google không thành công. <a href="/">Thử lại</a>',
                                 status_code=403, media_type="text/html", headers=HEADERS)

@@ -33,9 +33,12 @@ def test_google_config_and_expiry(monkeypatch):
     login = google.GoogleLogin("https://desk.example.org")
     name, proof, url = login.begin()
     state = parse_qs(urlsplit(url).query)["state"][0]
-    for _ in range(300):
-        login.begin()
+    others = [login.begin() for _ in range(300)]
     assert login.consume({name: proof}, QueryParams(state=state, code="first"))[1] == "first"
+    for other, token, _ in others:
+        login.consume({other: token}, QueryParams(state=other.removeprefix(google.COOKIE), code="another"))
+    with pytest.raises(PermissionError):
+        login.consume({name: proof}, QueryParams(state=state, code="replay"))
     name, proof, url = login.begin()
     state = parse_qs(urlsplit(url).query)["state"][0]
     deadline = time.time() + google.LIFETIME + 1
@@ -121,6 +124,28 @@ def test_google_owner_login(tmp_path, monkeypatch):
                 assert (await user.get(google.CALLBACK, params=params)).status_code == 403
                 assert not exchanges
             assert (await user.post("/api/jobs", json={"action": "list"})).is_success
+            await user.post("/api/logout", json={})
+            release = asyncio.Event()
+            original = gateway.run_in_threadpool
+
+            async def slow_google(func, *args):
+                if getattr(func, "__self__", None).__class__ is google.GoogleLogin:
+                    await release.wait()
+                    raise PermissionError
+                return await original(func, *args)
+
+            monkeypatch.setattr(gateway, "run_in_threadpool", slow_google)
+            pending = []
+            for _ in range(4):
+                start = await user.post("/api/login", json={"method": "google"})
+                state = parse_qs(urlsplit(start.json()["url"]).query)["state"][0]
+                pending.append(asyncio.create_task(user.get(google.CALLBACK, params={"code": "slow", "state": state})))
+            try:
+                assert (await asyncio.wait_for(pending[-1], 1)).status_code == 503
+                assert (await user.get("/health")).is_success
+            finally:
+                release.set()
+                await asyncio.gather(*pending, return_exceptions=True)
 
     previous = os.umask(0o077)
     try:
