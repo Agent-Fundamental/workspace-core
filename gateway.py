@@ -12,7 +12,7 @@ import time
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 import desk
@@ -30,13 +30,18 @@ HEADERS = {
 }
 ASSETS = {**desk.ASSETS, "/login.js": ("login.js", "text/javascript"), "/login.css": ("login.css", "text/css")}
 ASSETS.update({"/dot": ("dot.html", "text/html"), "/dot.js": ("dot.js", "text/javascript")})
-PUBLIC = {"/login.css", "/login.js", "/dot", "/dot.js"}
+PUBLIC = (set(desk.office.ASSETS) - {"/office"}) | {"/login.css", "/login.js", "/dot", "/dot.js"}
 ACTIONS = {"/api/library", "/api/draft", "/api/save", "/api/appearance", "/api/inventory", "/api/jobs"}
 BLOG = {"/api/blog", "/api/publish"}
 
 
 def response(data, status=200):
     return JSONResponse(data, status_code=status, headers=HEADERS)
+
+
+def office_response(asset, mime):
+    headers = {**HEADERS, "Content-Security-Policy": desk.office.CSP}
+    return FileResponse(desk.checked_file("web/" + asset), media_type=mime, headers=headers)
 
 
 def valid(token, digest):
@@ -216,6 +221,8 @@ def create():
                 if path != "/":
                     return response({}, 401)
                 asset = "login.html"
+            if path in desk.office.ASSETS:
+                return office_response(asset, mime)
             text = desk.read("web/" + asset)
             if asset == "index.html":
                 text = text.replace('<html lang="vi">', '<html lang="vi" data-web>')

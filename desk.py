@@ -24,6 +24,7 @@ import delivery
 import cms
 import runner
 import inventory
+import office
 import hub
 
 LOCAL = runner.LOCAL
@@ -37,12 +38,18 @@ ASSETS = {"/remote.js": ("remote.js", "text/javascript"), "/remote.css": ("remot
           "/hub.js": ("hub.js", "text/javascript"), "/hub.css": ("hub.css", "text/css"),
           "/blog.js": ("blog.js", "text/javascript"), "/blog.css": ("blog.css", "text/css")}
 
+ASSETS.update(office.ASSETS)
 
-def read(path, base=ROOT):
+
+def checked_file(path, base=ROOT):
     target = base / path
     if target.resolve() != target or not target.is_file():
         raise ValueError("Không đọc được tài liệu bên trong kho.")
-    return target.read_text(encoding="utf-8")
+    return target
+
+
+def read(path, base=ROOT):
+    return checked_file(path, base).read_text(encoding="utf-8")
 
 
 def library_note(markdown):
@@ -213,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header("Content-Security-Policy", office.CSP if self.path in office.ASSETS else "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -221,6 +228,8 @@ class Handler(BaseHTTPRequestHandler):
         host = "%s:%s" % self.server.server_address
         if self.headers.get("Host") != host:
             return self.reply(403, {"error": "Sai địa chỉ."})
+        if self.path in office.ASSETS and runner.ORG:
+            return self.reply(404, {"error": "Không tìm thấy."})
         if self.command == "GET" and self.path in ASSETS:
             path, mime = ASSETS[self.path]
             return self.reply(200, read("web/" + path), mime)

@@ -10,3 +10,13 @@ entries:
     status: OPEN
     hold: Keep the CC Hub API bridge opt-in and experimental.
     why: Verify session identity, reply and cancellation on a dedicated VM with an authorized token before recommending it.
+  - id: 3
+    date: "2026-12-31"
+    status: OPEN
+    hold: Office preview runs without workers inside an opaque-origin sandbox, with a 25 MB input limit.
+    why: Revisit only if large-file responsiveness requires a separately isolated worker design; never grant same-origin access to the viewer.
+  - id: 4
+    date: "2026-12-31"
+    status: OPEN
+    hold: Office trial accepts common unencrypted, non-ZIP64 packages up to 25 MB with conventional main-part paths only.
+    why: Reopen when real compatibility needs justify relationship-aware parsing and its security review; full OOXML support is outside this trial.

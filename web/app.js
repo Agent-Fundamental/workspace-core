@@ -888,3 +888,5 @@ window.deskUI = {
   }
 };
 document.addEventListener('DOMContentLoaded', initialize, {once: true});
+
+$('office-preview').onclick = () => window.open('/office#' + document.documentElement.lang, '_blank', 'noopener,noreferrer');

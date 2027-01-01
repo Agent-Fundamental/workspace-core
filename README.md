@@ -97,3 +97,18 @@ Writing and local drafts work without GitHub. The optional editorial integration
 Run `python -m pip install -r requirements.txt pytest httpx`, `python -m pytest ci -q`, `python ci/check_contracts.py` and, with WORKSPACE_ORIGIN set, `python ci/check_runtime.py`. Tests use a temporary store, fake keys and simulated provider replies. No cloud account required.
 
 MIT. See [LICENSE](LICENSE).
+
+Office preview is available from Library in personal Web and personal Local. Company Local is excluded. It opens a separate,
+sandboxed tab for local DOCX, XLSX and PPTX files up to 25 MB. Files never upload;
+the preview cannot access the authenticated app or make network requests. Rendering
+fidelity depends on the document. This is a limited compatibility trial for common,
+unencrypted, non-ZIP64 packages with conventional part paths: `[Content_Types].xml`
+and `word/document.xml`, `xl/workbook.xml`, or `ppt/presentation.xml` matching the
+filename extension. Packages using custom main-part paths, ZIP64 or encryption
+are rejected. The trial does not provide full OOXML compatibility.
+Docker installs the checksum-pinned @p10node/office-engine 0.24.0 bundle at build
+time. For Local, run `python install_office.py` once, then restart Workspace before opening the preview.
+Rerun the installer after updating preview sources.
+An offline install accepts the verified package archive as its first argument.
+The bundle and its license notices are stored under `web/office/`; the large
+bundle is excluded from Git. No editing or document persistence is provided.

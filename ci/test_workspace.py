@@ -81,9 +81,14 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
         async with httpx.AsyncClient(transport=transport, base_url=origin, headers=headers) as user:
             assert 'id="google" hidden' in (await user.get("/")).text
             assert (await user.post("/api/library", json={})).status_code == 401
+            assert (await user.get("/office")).status_code == 401
             assert (await user.post("/api/login", json={"key": keys["pc"]})).status_code == 401
             login = await user.post("/api/login", json={"key": keys["owner"]})
             assert login.is_success and "HttpOnly" in login.headers["set-cookie"]
+            preview = await user.get("/office")
+            assert preview.status_code == 200
+            assert "sandbox allow-scripts" in preview.headers["content-security-policy"]
+            assert "script-src 'self'" not in preview.headers["content-security-policy"]
             assert (await user.post("/api/jobs", json={}, headers={"origin": "https://wrong.example.org"})).status_code == 403
             for route in ("fleet", "hub"):
                 assert (await user.post("/api/" + route, json={})).status_code == 404
