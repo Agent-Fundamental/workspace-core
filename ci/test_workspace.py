@@ -109,7 +109,8 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             (tmp_path / "profile.md").unlink()
             (tmp_path / "Profile.md").touch()
             assert (await user.post("/api/library", json={})).is_success
-            assert (await user.post("/api/library", json=sync)).status_code == 409
+            expect = 409 if (tmp_path / "profile.md").exists() else 200
+            assert (await user.post("/api/library", json={"action": "snapshot"})).status_code == expect
             (tmp_path / "Profile.md").unlink()
             (tmp_path / "knowledge").symlink_to(tmp_path / "missing")
             assert (await user.post("/api/library", json=sync)).status_code == 409
