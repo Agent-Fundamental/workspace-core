@@ -228,6 +228,7 @@
     const machinesForDot = Object.values(targets || {});
     const projects = targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : [];
     options(project, projects.map(id => [id, id]), 'scratch', true);
+    pairing.querySelector('button').disabled = !projects.includes(project.value);
     const available = machine?.projects.includes(project.value);
     const canPropose = machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
     options(duration, [['short', t('30 phút', '30 minutes')], ['long', t('30 ngày', '30 days')]]);

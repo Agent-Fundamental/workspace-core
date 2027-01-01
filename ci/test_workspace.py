@@ -697,6 +697,13 @@ def test_composer_in_chrome(tmp_path):
         check(target.value === 'hub' && agent.value === 'claude');
         localStorage.removeItem('workspace.job-route');
         check(!form.querySelector('.rq-settings').open);
+        project.add(new Option('Removed project', 'removed'));
+        project.value = 'removed';
+        project.dispatchEvent(new Event('change', {bubbles:true}));
+        check(document.querySelector('.rq-dot form button').disabled);
+        project.value = 'scratch';
+        project.dispatchEvent(new Event('change', {bubbles:true}));
+        check(!document.querySelector('.rq-dot form button').disabled);
         prompt.value = 'Summarize this fixture';
         const runtime = form.querySelector('[type=number]');
         runtime.value = '0';
