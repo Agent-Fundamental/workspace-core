@@ -4,7 +4,7 @@
   let root, form, target, agent, project, prompt, minutes, due, submit, list, empty, budget, feedback, connection;
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
-  let duration, cap, removeLimit;
+  let duration, cap, removeLimit, settingsSummary;
   const cards = new Map();
   const noteProjects = new Set();
   const labels = [];
@@ -145,20 +145,31 @@
     mountDot();
     form = node('form', root, 'rq-panel');
     label(node('h2', form), 'Tác vụ mới', 'New job');
-    const fields = node('div', form, 'rq-fields');
-    target = field(fields, 'select', 'Thiết bị', 'Target');
-    agent = field(fields, 'select', 'Trợ lý', 'Agent');
-    project = field(fields, 'select', 'Dự án', 'Project');
-    prompt = field(form, 'textarea', 'Yêu cầu', 'Prompt');
+    prompt = field(form, 'textarea', 'Bạn muốn làm gì?', 'What would you like to do?');
     prompt.required = true;
     prompt.maxLength = 4000;
-    prompt.rows = 3;
+    prompt.rows = 4;
+    const fields = node('div', form, 'rq-fields rq-route');
+    target = field(fields, 'select', 'Thiết bị', 'Destination');
+    agent = field(fields, 'select', 'Trợ lý', 'Agent');
+    project = field(fields, 'select', 'Dự án', 'Project');
+    try {
+      const saved = JSON.parse(localStorage.getItem('workspace.job-route') || 'null');
+      if (saved && machines[saved.target] && agents[saved.agent] && typeof saved.project === 'string') {
+        for (const [select, value] of [[target, saved.target], [agent, saved.agent], [project, saved.project]]) {
+          node('option', select).value = value;
+          select.value = value;
+        }
+      }
+    } catch (_) {}
     form.append(document.getElementById('context-picker'));
-    label(node('small', form), 'Ghi chú đã chọn sẽ gửi cùng yêu cầu. Tổng tối đa 4.000 ký tự.',
-      'Selected notes go to the worker with the prompt. 4,000 characters total.');
+    label(node('small', form), 'Chỉ ghi chú đã chọn được gửi cùng yêu cầu. Tổng tối đa 4.000 ký tự.',
+      'Only selected notes go with the prompt. 4,000 characters total.');
     project.onchange = () => renderControls();
-    const limits = node('div', form, 'rq-limits');
-    due = field(limits, 'input', 'Giờ địa phương (để trống để chạy ngay)', 'Local start (leave blank for now)');
+    const settings = node('details', form, 'rq-settings');
+    settingsSummary = node('summary', settings);
+    const limits = node('div', settings, 'rq-limits');
+    due = field(limits, 'input', 'Giờ địa phương (trống để chạy ngay)', 'Local start (blank for now)');
     due.type = 'datetime-local';
     minutes = field(limits, 'input', 'Giới hạn chạy (phút)', 'Runtime limit (min)');
     Object.assign(minutes, {type: 'number', min: '1', max: '60', step: '1', value: '5', required: true});
@@ -176,12 +187,16 @@
       prompt.setCustomValidity('');
       notice = null;
       feedback.textContent = '';
+      renderSettings();
     };
-    target.onchange = () => renderControls();
+    target.onchange = () => { agent.replaceChildren(); renderControls(); };
     form.onsubmit = create;
   }
 
-  function options(select, items, preferred) {
+  function options(select, items, preferred, retain = false) {
+    if (retain && select.value && !items.some(item => item[0] === select.value)) {
+      items.push([select.value, select.value + t(' - Không khả dụng', ' - Unavailable'), true]);
+    }
     const prior = select.value;
     const changed = items.length !== select.options.length || items.some(([value, name, disabled], i) => {
       const opt = select.options[i];
@@ -196,7 +211,7 @@
       opt.disabled = !!disabled;
     }
     const usable = items.filter(item => !item[2]).map(item => item[0]);
-    select.value = usable.includes(prior) ? prior : usable.includes(preferred) ? preferred : usable[0] || '';
+    select.value = retain && prior ? prior : usable.includes(prior) ? prior : usable.includes(preferred) ? preferred : usable[0] || '';
   }
 
   function renderControls() {
@@ -206,12 +221,12 @@
       const status = !machine.enabled ? t('Chưa bật', 'Disabled') :
         machine.online ? t('Trực tuyến', 'Online') : t('Ngoại tuyến', 'Offline');
       return [id, name + ' - ' + status, !machine.enabled];
-    }) : []);
+    }) : [], undefined, true);
     const machine = targets?.[target.value];
-    options(agent, (machine?.agents || []).map(id => [id, agents[id]]));
+    options(agent, (machine?.agents || []).map(id => [id, agents[id]]), undefined, true);
     const machinesForDot = Object.values(targets || {});
     const projects = targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : [];
-    options(project, projects.map(id => [id, id]), 'scratch');
+    options(project, projects.map(id => [id, id]), 'scratch', true);
     const available = machine?.projects.includes(project.value);
     const canPropose = machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
     options(duration, [['short', t('30 phút', '30 minutes')], ['long', t('30 ngày', '30 days')]]);
@@ -232,14 +247,21 @@
     }
     for (const el of [target, agent, project]) el.disabled = writing || !el.value;
     for (const el of [prompt, due, minutes]) el.disabled = writing;
-    submit.disabled = writing || !machine?.enabled || !agent.value || !available;
+    submit.disabled = writing || !machine?.enabled || !machine.agents.includes(agent.value) || !available;
+    renderSettings();
     budget.textContent = snapshot ?
       t('Phút đã giữ chỗ hôm nay (UTC)', 'Minutes reserved today (UTC)') + ' · ' +
       snapshot.budget.used + ' / ' + snapshot.budget.limit : '';
     feedback.textContent = notice ? t(...notice.message) + (notice.detail || '') :
       targets && !target.value ? t('Chưa bật thiết bị nào.', 'No targets enabled.') :
       machine && !available ? t('Dự án không có trên thiết bị này.', 'Project unavailable on this target.') :
-      machine && !agent.value ? t('Thiếu trợ lý.', 'No agent available.') : '';
+      machine && !machine.agents.includes(agent.value) ? t('Thiếu trợ lý.', 'No agent available.') : '';
+  }
+
+  function renderSettings() {
+    settingsSummary.textContent = [t('Tùy chọn', 'Options'),
+      due.value ? t('Đã lên lịch', 'Scheduled') : t('Chạy ngay', 'Run now'),
+      minutes.value + t(' phút tối đa', ' min limit')].join(' · ');
   }
 
   function makeCard(id) {
@@ -380,6 +402,11 @@
     try {
       snapshot = await api('/api/jobs', payload);
       if (payload.action === 'create') {
+        try {
+          localStorage.setItem('workspace.job-route', JSON.stringify({
+            target: payload.target, agent: payload.agent, project: payload.project
+          }));
+        } catch (_) {}
         window.inventoryUI.reset();
         prompt.value = due.value = '';
         retry = null;

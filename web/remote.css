@@ -128,3 +128,14 @@
   .rq-limits { grid-template-columns: minmax(0, 1fr); }
   .rq-submit { justify-self: stretch; }
 }
+
+.rq-route { padding-top: 4px; }
+.rq-settings { border-top: 1px solid var(--line); }
+.rq-settings summary {
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--green);
+  font-size: 14px;
+  cursor: pointer;
+}
+.rq-settings .rq-limits { padding: 4px 0 8px; }
