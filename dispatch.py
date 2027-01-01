@@ -113,7 +113,7 @@ def _job(row):
     job = dict(zip(fields, row))
     if len(row) > len(fields) and row[-3] is not None:
         job["usage"] = dict(input=row[-3], output=row[-2], cached=row[-1])
-    job["suggestions"] = (re.findall(r"^\s*\d+\.\s+(.+)$", job["output"], re.M)
+    job["suggestions"] = (re.findall(r"^[ \t]*\d+\.[ \t]+(\S[^\r\n]*)", job["output"], re.M)
                           if job["mode"] == "plan" and job["status"] == "done" else [])
     return job
 

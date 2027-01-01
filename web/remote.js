@@ -328,7 +328,7 @@
   }
 
   function selectThread(id) {
-    if (writing || id === selectedThread) return;
+    if (writing || (id && id === selectedThread)) return;
     if (prompt.value.trim() && !confirm(t('Bỏ tin nhắn chưa gửi?', 'Discard the unsent message?'))) return;
     if (!selectedThread) draftRoute = {target: target.value, agent: agent.value, project: project.value};
     selectedThread = id;
@@ -364,7 +364,7 @@
     for (const [id, jobs] of threads) {
       const last = jobs[jobs.length - 1];
       const state = jobs.some(job => activeStates.includes(job.status)) ? 'working' :
-        last.status === 'done' && (last.mode || 'task') === 'task' ? 'reviewing' : 'tasks';
+        last.status === 'done' && last.output.trim() && (last.mode || 'task') === 'task' ? 'reviewing' : 'tasks';
       if (state !== filter) continue;
       const button = node('button', conversations, 'rq-conversation');
       button.type = 'button';
@@ -561,6 +561,7 @@
       }
       connection.textContent = '';
     } catch (error) {
+      if (payload.action === 'create' && error.status === 400) retry = null;
       notice = {message: ['Chưa xác nhận được yêu cầu. ', 'Request unconfirmed. '], detail: error.message};
     } finally {
       writing = false;

@@ -47,7 +47,7 @@ def test_replies_are_serial_and_retry_survives_newer_turns():
         create(db, 3, **dict(reply, agent="gemini"))
     with pytest.raises(ValueError, match="newer"):
         create(db, 3, **reply)
-    claimed = finish(db, "1. Build a thing\n2. Check it\nOther prose")
+    claimed = finish(db, "1. Build a thing\n2. Check it\n3.  \nOther prose")
     assert "First question" in claimed["prompt"] and "First answer" in claimed["prompt"]
     third = create(db, 3, thread=first["id"], after=second["id"])
     state = dispatch.request(db, second, {"pc"})

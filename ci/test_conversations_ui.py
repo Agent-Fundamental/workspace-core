@@ -20,7 +20,8 @@ def test_conversation_ui_in_chrome(tmp_path):
         output:'Fixture feedback', tokens:100, usd:0.01});
       window.fixture = {jobs:[job('a'.repeat(32),'done','plan','Brainstorm a reading app'),
         job('b'.repeat(32),'running','task','Build the outline'),
-        job('c'.repeat(32),'done','task','Review a draft')],
+        job('c'.repeat(32),'done','task','Review a draft'),
+        {...job('d'.repeat(32),'done','task','Empty result'),output:''}],
         targets:{pc:{enabled:true,online:true,projects:['scratch'],agents:['codex']},
           hub:{enabled:false,online:false,projects:['scratch'],agents:['claude']}},
         budget:{used:15,limit:120},items:[],projects:['scratch']};
@@ -30,6 +31,10 @@ def test_conversation_ui_in_chrome(tmp_path):
         const body = JSON.parse(options?.body || '{}');
         if (body.action === 'create') {
           window.sent.push(body);
+          if (window.rejectNext) {
+            window.rejectNext = false;
+            return {ok:false,status:400,json:async()=>({error:'Rejected'})};
+          }
           const fail = window.failNext;
           window.failNext = false;
           window.fixture.jobs.unshift({...job(body.id,'queued',body.mode,body.prompt),
@@ -52,6 +57,10 @@ def test_conversation_ui_in_chrome(tmp_path):
         const submit = form.querySelector('[type=submit]');
         const route = form.querySelectorAll('select');
         check(form.querySelector('.rq-modes button').getAttribute('aria-pressed') === 'true','default ask');
+        window.confirm = () => true;
+        prompt.value = 'Abandoned first draft';
+        document.querySelector('.rq-new').click();
+        check(!prompt.value,'new chat clears discarded draft');
         document.querySelector('[data-filter=reviewing]').click();
         check(document.querySelectorAll('.rq-conversation').length === 1,'review filter');
         document.querySelector('.rq-conversation').click();
@@ -95,6 +104,19 @@ def test_conversation_ui_in_chrome(tmp_path):
         prompt.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
         await wait();
         check(window.sent[4].id === uncertain.id && window.sent[4].after === uncertain.after,'idempotent retry after lost response');
+        window.fixture.jobs[0].status = 'done';
+        window.remote.close(); window.remote.open();
+        await wait();
+        prompt.value = 'Try again after another tab replied';
+        window.rejectNext = true;
+        form.requestSubmit();
+        await wait();
+        window.fixture.jobs.unshift({...window.fixture.jobs[0],id:'e'.repeat(32),created:3});
+        window.remote.close(); window.remote.open();
+        await wait();
+        form.requestSubmit();
+        await wait();
+        check(window.sent[6].id !== window.sent[5].id && window.sent[6].after === 'e'.repeat(32),'refresh after rejection');
         document.title = 'conversation passed';
       });
     </script></body>""")
