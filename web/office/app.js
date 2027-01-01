@@ -7,7 +7,10 @@ const labels = [...document.querySelectorAll('[data-en]')].map(node => [node, no
 const t = (vi, en) => english ? en : vi;
 function language() {
   document.documentElement.lang = english ? 'en' : 'vi';
-  for (const [node, vi] of labels) node.innerHTML = english ? node.dataset.en : vi;
+  for (const [node, vi] of labels) {
+    if (node === statusLine && statusLine.dataset.active) continue;
+    node.innerHTML = english ? node.dataset.en : vi;
+  }
   document.querySelector('#language').textContent = english ? 'VI' : 'EN';
 }
 document.querySelector('#language').onclick = () => { english = !english; language(); };
@@ -17,6 +20,7 @@ picker.onchange = () => {
   const file = picker.files[0];
   if (!file) return;
   picker.value = '';
+  statusLine.dataset.active = 'true';
   if (!/\.(docx|pptx|xlsx)$/i.test(file.name) || !file.size || file.size > 25 * 1024 * 1024) {
     statusLine.textContent = t('Chọn DOCX, PPTX hoặc XLSX tối đa 25 MB.', 'Choose DOCX, PPTX or XLSX, up to 25 MB.');
     return;

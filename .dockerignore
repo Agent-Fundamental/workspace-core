@@ -14,3 +14,8 @@
 !web/
 !web/*
 !requirements.txt
+
+!office.py
+!install_office.py
+!web/office/**
+web/office/office-engine.embed.js

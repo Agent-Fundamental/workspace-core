@@ -39,6 +39,12 @@ def response(data, status=200):
     return JSONResponse(data, status_code=status, headers=HEADERS)
 
 
+def office_response(asset, mime):
+    headers = {**HEADERS, "Content-Security-Policy": desk.office.CSP,
+               "Cross-Origin-Resource-Policy": "cross-origin"}
+    return Response(desk.read("web/" + asset), media_type=mime, headers=headers)
+
+
 def valid(token, digest):
     return bool(digest and isinstance(token, str) and re.fullmatch(r"[\w-]{43}", token, re.ASCII)
                 and secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), digest))
@@ -150,12 +156,14 @@ def create():
                 if path != "/":
                     return response({}, 401)
                 asset = "login.html"
+            if path in desk.office.ASSETS:
+                return await run_in_threadpool(office_response, asset, mime)
             text = desk.read("web/" + asset)
             if asset == "index.html":
                 text = text.replace('<html lang="vi">', '<html lang="vi" data-web>')
             if asset == "login.html" and google.client:
                 text = text.replace('id="google" hidden', 'id="google"')
-            return Response(text, media_type=mime, headers={**HEADERS, "Content-Security-Policy": desk.office.CSP, "Cross-Origin-Resource-Policy": "cross-origin"} if path in desk.office.ASSETS else HEADERS)
+            return Response(text, media_type=mime, headers=HEADERS)
         if req.method != "POST":
             return response({}, 404)
         if req.headers.getlist("content-type") != ["application/json"]:

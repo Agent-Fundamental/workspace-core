@@ -13,6 +13,8 @@ def test_office_isolation():
     assert 'allow-same-origin' not in csp
     assert "connect-src 'none'" in csp
     assert "frame-ancestors 'none'" in csp
+    assert '!office.py' in Path('.dockerignore').read_text()
+    assert '!install_office.py' in Path('.dockerignore').read_text()
     assert 'sandbox' not in gateway.HEADERS['Content-Security-Policy']
     app = Path('web/office/app.js').read_text()
     assert 'worker: false' in app
