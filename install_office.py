@@ -30,8 +30,11 @@ def install(data):
         digest = base64.b64encode(hashlib.sha256(source.encode()).digest()).decode()
         hashes.append("'sha256-" + digest + "'")
         page = page.replace('<script src="/office/' + name + '"></script>', '<script>' + source + '</script>')
-    (target / 'preview.html').write_text(page)
-    (target / 'script-hashes.txt').write_text(' '.join(hashes))
+    policy = '<meta http-equiv="Content-Security-Policy" content="script-src ' + ' '.join(hashes) + '">'
+    page = page.replace('<meta charset="utf-8">', '<meta charset="utf-8">' + policy, 1)
+    temporary = target / 'preview.html.tmp'
+    temporary.write_text(page)
+    temporary.replace(target / 'preview.html')
 
 
 if __name__ == '__main__':

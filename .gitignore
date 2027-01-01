@@ -14,4 +14,4 @@ node_modules/
 web/office/office-engine.embed.js
 
 web/office/preview.html
-web/office/script-hashes.txt
+web/office/preview.html.tmp

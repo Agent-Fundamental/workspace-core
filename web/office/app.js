@@ -19,11 +19,43 @@ function language() {
 document.querySelector('#language').onclick = () => { english = !english; language(); };
 language();
 document.querySelector('button').onclick = () => picker.click();
-picker.onchange = () => {
+async function officeFile(file) {
+  const extension = /\.(docx|xlsx|pptx)$/i.exec(file.name)?.[1].toLowerCase();
+  if (!extension || !file.size || file.size > 25 * 1024 * 1024) return false;
+  try {
+    const data = await file.arrayBuffer(), view = new DataView(data);
+    if (view.byteLength < 22 || view.getUint32(0, true) !== 0x04034b50) return false;
+    let end = view.byteLength - 22;
+    const first = Math.max(0, end - 65535);
+    while (end >= first && view.getUint32(end, true) !== 0x06054b50) end--;
+    if (end < first || view.getUint16(end + 4, true) || view.getUint16(end + 6, true)) return false;
+    const count = view.getUint16(end + 10, true);
+    if (count !== view.getUint16(end + 8, true)) return false;
+    let at = view.getUint32(end + 16, true);
+    const limit = at + view.getUint32(end + 12, true), names = new Set();
+    if (limit > end) return false;
+    for (let i = 0; i < count; i++) {
+      if (at + 46 > limit || view.getUint32(at, true) !== 0x02014b50) return false;
+      const length = view.getUint16(at + 28, true);
+      const next = at + 46 + length + view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+      if (next > limit) return false;
+      names.add(new TextDecoder().decode(new Uint8Array(data, at + 46, length)));
+      at = next;
+    }
+    const parts = {docx:'word/document.xml', xlsx:'xl/workbook.xml', pptx:'ppt/presentation.xml'};
+    return at === limit && names.has('[Content_Types].xml') && names.has(parts[extension])
+      && Object.values(parts).filter(name => names.has(name)).length === 1;
+  } catch { return false; }
+}
+let opening = 0;
+picker.onchange = async () => {
   const file = picker.files[0];
   if (!file) return;
   picker.value = '';
-  if (!/\.(docx|pptx|xlsx)$/i.test(file.name) || !file.size || file.size > 25 * 1024 * 1024) {
+  const attempt = ++opening;
+  const valid = await officeFile(file);
+  if (attempt !== opening) return;
+  if (!valid) {
     setStatus('Chọn DOCX, PPTX hoặc XLSX tối đa 25 MB.', 'Choose DOCX, PPTX or XLSX, up to 25 MB.');
     return;
   }

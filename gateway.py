@@ -40,8 +40,7 @@ def response(data, status=200):
 
 
 def office_response(asset, mime):
-    headers = {**HEADERS, "Content-Security-Policy": desk.office.CSP,
-               "Cross-Origin-Resource-Policy": "cross-origin"}
+    headers = {**HEADERS, "Content-Security-Policy": desk.office.CSP}
     return FileResponse(desk.checked_file("web/" + asset), media_type=mime, headers=headers)
 
 
