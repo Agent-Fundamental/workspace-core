@@ -136,11 +136,13 @@
       access.hidden = !state.id;
       briefPanel.hidden = !state.persistent;
       if (access.dataset.id !== state.id || brief.dataset.revision !== String(state.briefRev)) {
-        const keep = state.id && access.dataset.id === state.id && payload.action !== 'set_brief'
+        const keep = state.id && access.dataset.id === state.id && (payload.action !== 'set_brief' || !payload.brief)
           && brief.value !== brief.defaultValue && brief.value !== state.brief;
         briefNotice.hidden = !keep;
-        briefNotice.textContent = keep ? t('Bản chia sẻ đã đổi. Chia sẻ lại sẽ thay bản mới bằng nội dung đang soạn.',
-          'The shared brief changed. Sharing this draft will replace the newer version.') : '';
+        briefNotice.textContent = !keep ? '' : state.brief
+          ? t('Bản chia sẻ đã đổi. Chia sẻ lại sẽ thay bản mới bằng nội dung đang soạn.',
+            'The shared brief changed. Sharing this draft will replace the newer version.')
+          : t('Đã ngừng chia sẻ. Bản nháp này chưa được chia sẻ.', 'Sharing stopped. This draft is private.');
         if (!keep) brief.value = state.brief || '';
         brief.defaultValue = state.brief || '';
         brief.dataset.revision = String(state.briefRev);
