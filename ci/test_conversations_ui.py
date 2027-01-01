@@ -25,7 +25,7 @@ def test_conversation_ui_in_chrome(tmp_path):
         targets:{pc:{enabled:true,online:true,projects:['scratch'],agents:['codex']},
           hub:{enabled:false,online:false,projects:['scratch'],agents:['claude']}},
         budget:{used:15,limit:120},items:[],projects:['scratch']};
-      window.fixture.jobs[0].suggestions = ['Draft the home screen', 'Add a reading list', 'x'.repeat(4001)];
+      window.fixture.jobs[0].suggestions = ['Draft the home screen', 'Add a reading list', 'x'.repeat(4001), '📕'.repeat(3000)];
       window.sent = [];
       window.fetch = async (_, options) => {
         const body = JSON.parse(options?.body || '{}');
@@ -72,11 +72,19 @@ def test_conversation_ui_in_chrome(tmp_path):
         check(window.sent[0].mode === 'ask' && window.sent[0].thread === 'c'.repeat(32)
           && window.sent[0].after === 'c'.repeat(32),'followup payload');
         check(submit.disabled && prompt.disabled,'active thread locked');
+        check(!localStorage.getItem('workspace.job-route'),'reply preserves new chat default');
         document.querySelector('.rq-new').click();
         check(!prompt.disabled && !route[0].disabled,'new chat unlocks');
         document.querySelector('[data-filter=tasks]').click();
         document.querySelector('.rq-conversation').click();
-        check(document.querySelectorAll('.rq-suggestion').length === 2,'only valid drafts');
+        check(document.querySelectorAll('.rq-suggestion').length === 3,'only valid drafts');
+        form.querySelectorAll('.rq-modes button')[2].click();
+        check(!prompt.required && prompt.validity.valid,'plan from current discussion');
+        const first = document.querySelector('.rq-suggestion');
+        first.focus();
+        window.remote.close(); window.remote.open();
+        await wait();
+        check(first === document.activeElement,'retain suggestion focus');
         document.querySelector('.rq-suggestion').click();
         check(prompt.value === 'Draft the home screen' && window.sent.length === 1,'draft only');
         check(form.querySelectorAll('.rq-modes button')[1].getAttribute('aria-pressed') === 'true','task conversion');

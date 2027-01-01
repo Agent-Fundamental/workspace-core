@@ -216,8 +216,7 @@
     list = node('div', threadView, 'rq-list');
     form = node('form', threadView, 'rq-panel rq-composer');
     prompt = field(form, 'textarea', 'Bạn muốn làm gì?', 'What would you like to do?');
-    prompt.required = true;
-    prompt.maxLength = 4000;
+    prompt.maxLength = 8000;
     prompt.rows = 2;
     const actions = node('div', form, 'rq-actions');
     const modes = node('div', actions, 'rq-modes');
@@ -226,7 +225,7 @@
     planButton = label(node('button', modes), 'Tách việc', 'Break into tasks');
     for (const [button, value] of [[askButton, 'ask'], [taskButton, 'task'], [planButton, 'plan']]) {
       button.type = 'button';
-      button.onclick = () => { mode = value; renderControls(); };
+      button.onclick = () => { mode = value; prompt.setCustomValidity(''); renderControls(); };
     }
     routeSummary = node('p', form, 'rq-route-summary');
     routeDetails = node('details', form, 'rq-settings rq-options');
@@ -339,8 +338,9 @@
     askButton.setAttribute('aria-pressed', String(mode === 'ask'));
     taskButton.setAttribute('aria-pressed', String(mode === 'task'));
     planButton.setAttribute('aria-pressed', String(mode === 'plan'));
-    prompt.placeholder = t('Nhắn tin...', 'Message...');
-    prompt.maxLength = mode === 'plan' ? 3600 : mode === 'ask' ? 3800 : 4000;
+    prompt.required = !(mode === 'plan' && selectedThread);
+    prompt.placeholder = prompt.required ? t('Nhắn tin...', 'Message...') :
+      t('Tách cuộc trò chuyện này thành việc', 'Break this conversation into tasks');
     modeInfo.textContent = t('Mỗi tin nhắn là một việc riêng, tính phút như thường. ', 'Each message is a fresh job using your minute budget. ') +
       (mode === 'plan' ? t('Tạo danh sách việc nháp để bạn chọn giao. ', 'Draft a task list for you to choose from. ') : mode === 'ask' ? t('Hỏi đáp chỉ yêu cầu thảo luận, không đảm bảo chế độ chỉ đọc. ', 'Ask requests discussion only; it does not enforce read-only access. ') : '') +
       t('Đính kèm hội thoại gần nhất trong 4.000 ký tự; không dùng lại ghi chú cũ.', 'Recent dialogue fits within 4,000 characters; earlier notes are not reused.');
@@ -489,10 +489,10 @@
       row.keep.hidden = job.status !== 'done' || !job.output.trim() || !noteProjects.has(job.project);
       row.keep.textContent = t('Đề xuất ghi chú', 'Propose note');
       row.keep.onclick = () => window.inventoryUI.suggest(job.output, 'Job ' + job.id, job.project);
-      row.suggestions.replaceChildren();
+      let count = 0;
       for (const suggestion of job.mode === 'plan' && job.status === 'done' ? job.suggestions || [] : []) {
-        if (suggestion.length > 4000) continue;
-        const button = node('button', row.suggestions, 'rq-suggestion');
+        if (Array.from(suggestion).length > 4000) continue;
+        const button = row.suggestions.children[count++] || node('button', row.suggestions, 'rq-suggestion');
         button.type = 'button';
         button.textContent = t('Giao việc: ', 'Use as task: ') + suggestion;
         button.disabled = writing || threadJobs().some(item => activeStates.includes(item.status));
@@ -505,6 +505,7 @@
           prompt.focus();
         };
       }
+      while (row.suggestions.children.length > count) row.suggestions.lastElementChild.remove();
       row.stop.hidden = !['queued', 'running'].includes(job.status);
       row.stop.disabled = writing;
       row.stop.textContent = job.status === 'queued' ? t('Hủy tác vụ', 'Cancel job') : t('Dừng tác vụ', 'Stop job');
@@ -535,10 +536,13 @@
     if (due.value && (!Number.isInteger(start) || start <= now || start > now + scheduleWindow)) {
       due.setCustomValidity(t('Chọn thời điểm trong 30 ngày tới.', 'Choose a time within the next 30 days.'));
     }
-    if (!prompt.value.trim()) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
+    const message = prompt.value.trim() || (prompt.required ? '' : '/break');
+    const limit = mode === 'plan' ? 3600 : mode === 'ask' ? 3800 : 4000;
+    if (!message) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
+    else if (Array.from(message).length > limit) prompt.setCustomValidity(t('Tối đa ' + limit + ' ký tự.', 'Up to ' + limit + ' characters.'));
     if (!form.reportValidity()) return;
     const payload = {action: 'create', target: target.value, agent: agent.value, project: project.value,
-      prompt: prompt.value.trim(), mode, notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};
+      prompt: message, mode, notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};
     const jobs = threadJobs();
     if (selectedThread) {
       payload.thread = selectedThread;
@@ -585,13 +589,9 @@
     try {
       snapshot = await api('/api/jobs', payload);
       if (payload.action === 'create') {
-        try {
-          localStorage.setItem('workspace.job-route', JSON.stringify({
-            target: payload.target, agent: payload.agent, project: payload.project
-          }));
-        } catch (_) {}
         if (!selectedThread) {
           draftRoute = {target: payload.target, agent: payload.agent, project: payload.project};
+          try { localStorage.setItem('workspace.job-route', JSON.stringify(draftRoute)); } catch (_) {}
           selectedThread = snapshot.jobs.find(job => job.id === payload.id)?.thread || payload.id;
         }
         window.inventoryUI.reset();
