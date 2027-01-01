@@ -268,8 +268,8 @@ async function send(payload, signal, start, key) {
     byId('picker').hidden = !data.sharedFiles?.length;
     if (data.sharedFiles?.length) {
       const select = byId('file');
-      const chosen = select.value;
-      select.replaceChildren(...data.sharedFiles.map(name => new Option(name, name)));
+      const chosen = payload.action === 'read_context' ? payload.file : select.value;
+      select.replaceChildren(new Option('List files', ''), ...data.sharedFiles.map(name => new Option(name, name)));
       if (data.sharedFiles.includes(chosen)) select.value = chosen;
     } else byId('file').textContent = '';
     byId('activity').textContent = JSON.stringify({routes: data.routes, activity: data.activity}, null, 2);
@@ -345,6 +345,7 @@ form.onsubmit = event => {
     return job;
   });
 };
+byId('file').onchange = () => { byId('notes').textContent = ''; };
 toolForms.read_context.onsubmit = event => submit(event, signal => readContext({file:byId('file').value}, signal));
 toolForms.list_jobs.onsubmit = event => {
   if (active) return submit(event, signal => listJobs({}, signal));
