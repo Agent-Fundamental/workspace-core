@@ -25,7 +25,7 @@ def test_conversation_ui_in_chrome(tmp_path):
         targets:{pc:{enabled:true,online:true,projects:['scratch'],agents:['codex']},
           hub:{enabled:false,online:false,projects:['scratch'],agents:['claude']}},
         budget:{used:15,limit:120},items:[],projects:['scratch']};
-      window.fixture.jobs[0].suggestions = ['Draft the home screen', 'Add a reading list'];
+      window.fixture.jobs[0].suggestions = ['Draft the home screen', 'Add a reading list', 'x'.repeat(4001)];
       window.sent = [];
       window.fetch = async (_, options) => {
         const body = JSON.parse(options?.body || '{}');
@@ -76,6 +76,7 @@ def test_conversation_ui_in_chrome(tmp_path):
         check(!prompt.disabled && !route[0].disabled,'new chat unlocks');
         document.querySelector('[data-filter=tasks]').click();
         document.querySelector('.rq-conversation').click();
+        check(document.querySelectorAll('.rq-suggestion').length === 2,'only valid drafts');
         document.querySelector('.rq-suggestion').click();
         check(prompt.value === 'Draft the home screen' && window.sent.length === 1,'draft only');
         check(form.querySelectorAll('.rq-modes button')[1].getAttribute('aria-pressed') === 'true','task conversion');

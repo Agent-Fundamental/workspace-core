@@ -29,7 +29,7 @@ Start a chat with a question. Ask requests discussion only. Type `/break` or cho
 
 Each message uses a separate queued run on the same device, agent and project. Each run reserves minutes on claim, even in Ask mode. A reply includes recent completed dialogue within the 4,000-character worker budget, skipping turns with note attachments. Project copies start fresh. The worker does not continue edits in a previous copy.
 
-Work shows up to 50 recent turns with active work first. Reviewing means a completed task has output to check. Completion does not establish that a PR merged.
+Work shows up to 50 recent turns with active work first. An open conversation keeps its latest turn when older messages fall out of that list. Reviewing means a completed task has output to check. Completion does not establish that a PR merged.
 
 ### Optional Google sign-in for Personal Web
 

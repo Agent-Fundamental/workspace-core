@@ -108,3 +108,21 @@ def test_legacy_jobs_are_replyable_and_reply_ids_required():
             create(db, 2, **fields)
     create(db, 2, thread=first["id"], after=first["id"])
     assert "Answer" in dispatch.worker(db, "pc", CLAIM)["job"]["prompt"]
+
+
+def test_selected_conversation_outlives_clock_changes_and_recent_window():
+    db = sqlite3.connect(":memory:")
+    first = create(db, 1)["id"]
+    finish(db)
+    second = create(db, 2, thread=first, after=first)["id"]
+    finish(db)
+    db.execute("UPDATE dispatch_jobs SET created=0 WHERE id=?", (second,))
+    with pytest.raises(ValueError, match="newer"):
+        create(db, 3, thread=first, after=first)
+    for n in range(3, 54):
+        job = create(db, n)
+        dispatch.request(db, dict(action="cancel", id=job["id"]), {"pc"})
+    selected = dict(action="list", thread=first)
+    assert not dispatch.request(db, selected, {"pc"}, project="other")["jobs"]
+    assert dispatch.request(db, selected, {"pc"})["jobs"][-1]["id"] == second
+    create(db, 54, thread=first, after=second)

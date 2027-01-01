@@ -367,8 +367,7 @@
   }
 
   function threadJobs(id = selectedThread) {
-    return (snapshot?.jobs || []).filter(job => (job.thread || job.id) === id).slice().reverse()
-      .sort((a, b) => a.created - b.created);
+    return (snapshot?.jobs || []).filter(job => (job.thread || job.id) === id).reverse();
   }
 
   function selectThread(id) {
@@ -492,6 +491,7 @@
       row.keep.onclick = () => window.inventoryUI.suggest(job.output, 'Job ' + job.id, job.project);
       row.suggestions.replaceChildren();
       for (const suggestion of job.mode === 'plan' && job.status === 'done' ? job.suggestions || [] : []) {
+        if (suggestion.length > 4000) continue;
         const button = node('button', row.suggestions, 'rq-suggestion');
         button.type = 'button';
         button.textContent = t('Giao việc: ', 'Use as task: ') + suggestion;
@@ -561,7 +561,7 @@
     if (!visible || writing) return;
     const request = ++generation;
     try {
-      const data = await api('/api/jobs', {action: 'list'});
+      const data = await api('/api/jobs', {action: 'list', thread: selectedThread || undefined});
       if (request !== generation) return;
       snapshot = data;
       connection.textContent = '';

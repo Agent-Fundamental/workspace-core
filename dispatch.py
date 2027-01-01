@@ -171,7 +171,7 @@ def _create(db, p, enabled, now, inventory_root):
         _require(first["thread"] == thread and (first["target"], first["agent"], first["project"]) ==
                  (target, agent, project), "Conversation route cannot change.")
         latest = db.execute("SELECT id,status FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
-                            "WHERE COALESCE(thread,id)=? ORDER BY created DESC,dispatch_jobs.rowid DESC LIMIT 1",
+                            "WHERE COALESCE(thread,id)=? ORDER BY dispatch_jobs.rowid DESC LIMIT 1",
                             (thread,)).fetchone()
         _require(latest and latest[0] == previous, "Conversation has a newer turn.")
         _require(not db.execute("SELECT 1 FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
@@ -205,7 +205,9 @@ def request(db, payload, enabled, *, project=None, inventory_root=None):
                        "THEN 'cancelled' ELSE 'stopping' END, updated=? "
                        "WHERE id=? AND status IN ('queued','running')", (now, key))
         elif action == "list":
-            _fields(payload, {"action"})
+            _fields(payload, {"action", "thread"})
+            if "thread" in payload:
+                _require(_match(payload["thread"], r"[0-9a-f]{32}"), "Invalid thread.")
         else:
             raise ValueError("Invalid job action.")
         targets = {t: dict(enabled=t in enabled, online=False, projects=["scratch"], agents=list(AGENTS[t]))
@@ -216,9 +218,17 @@ def request(db, payload, enabled, *, project=None, inventory_root=None):
         jobs = db.execute(f"SELECT {TURN_PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
                           "LEFT JOIN dispatch_usage ON job_id=id "
                           "WHERE (? IS NULL OR project=?) "
-                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50",
+                          "ORDER BY (status IN ('queued','running','stopping')) DESC,dispatch_jobs.rowid DESC LIMIT 50",
                           (project, project))
-        return dict(jobs=[_job(row) for row in jobs], targets=targets,
+        recent = [_job(row) for row in jobs]
+        selected = payload.get("thread") if action == "list" else None
+        if selected and not any(job["thread"] == selected for job in recent):
+            last = db.execute("SELECT id FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
+                              "WHERE COALESCE(thread,id)=? AND (? IS NULL OR project=?) "
+                              "ORDER BY dispatch_jobs.rowid DESC LIMIT 1", (selected, project, project)).fetchone()
+            if last:
+                recent.append(lookup(db, last[0]))
+        return dict(jobs=recent, targets=targets,
                     budget=dict(used=_used(db, now), limit=_limit()))
 
 
@@ -258,7 +268,7 @@ def _claim(db, target, p, now):
     turns = db.execute("SELECT prompt,output FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
                        "WHERE COALESCE(thread,id)=? AND status='done' AND id!=? "
                        "AND NOT EXISTS (SELECT 1 FROM dispatch_notes WHERE dispatch_notes.job_id=id) "
-                       "AND instr(prompt,?)=0 ORDER BY created DESC,dispatch_jobs.rowid DESC",
+                       "AND instr(prompt,?)=0 ORDER BY dispatch_jobs.rowid DESC",
                        (job["thread"], job["id"], NOTE_MARKER))
     for prompt, output in turns:
         item = "\n\nUser: " + prompt + "\nAgent: " + output
