@@ -155,7 +155,7 @@
     project = field(fields, 'select', 'Dự án', 'Project');
     try {
       const saved = JSON.parse(localStorage.getItem('workspace.job-route') || 'null');
-      if (saved && machines[saved.target] && agents[saved.agent] && typeof saved.project === 'string') {
+      if (saved && Object.hasOwn(machines, saved.target) && Object.hasOwn(agents, saved.agent) && typeof saved.project === 'string') {
         for (const [select, value] of [[target, saved.target], [agent, saved.agent], [project, saved.project]]) {
           node('option', select).value = value;
           select.value = value;
@@ -168,6 +168,7 @@
     agent.onchange = project.onchange = () => renderControls();
     const settings = node('details', form, 'rq-settings');
     settingsSummary = node('summary', settings);
+    settings.addEventListener('invalid', () => { settings.open = true; }, true);
     const limits = node('div', settings, 'rq-limits');
     due = field(limits, 'input', 'Giờ địa phương (trống để chạy ngay)', 'Local start (blank for now)');
     due.type = 'datetime-local';
@@ -358,7 +359,6 @@
       due.setCustomValidity(t('Chọn thời điểm trong 30 ngày tới.', 'Choose a time within the next 30 days.'));
     }
     if (!prompt.value.trim()) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
-    if (!due.checkValidity() || !minutes.checkValidity()) settingsSummary.parentElement.open = true;
     if (!form.reportValidity()) return;
     const payload = {action: 'create', target: target.value, agent: agent.value, project: project.value,
       prompt: prompt.value.trim(), notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};
