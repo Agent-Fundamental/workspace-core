@@ -44,6 +44,71 @@ def valid(token, digest):
                 and secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), digest))
 
 
+def disk_library():
+    root = desk.runner.DATA
+    try:
+        if any(p.exists() or p.is_symlink() for p in (root / name for name in ("profile.md", "sources.md", "pending.md"))):
+            return True
+        notes = root / "knowledge"
+        if notes.is_symlink():
+            return True
+        return notes.exists() and any(p.match("*.md") for p in notes.iterdir())
+    except OSError:
+        return True
+
+
+def web_library(db, data):
+    snapshot = data == {"action": "snapshot"}
+    disk = disk_library()
+    if disk and data:
+        raise desk.Conflict("This Library is file-based. Use the normal Library view and update files on disk.")
+    result = desk.library(db)
+    result["blog"] = bool(desk.delivery.REPO and os.environ.get("GH_TOKEN"))
+    if not disk and (result["profile"] or result["sources"] or result["pending"] or result["knowledge"] or disk_library()):
+        raise desk.Conflict("Library changed on disk. Reload and try again.")
+    if disk:
+        return dict(result, revision=None, filenames=[])
+    if data and not snapshot:
+        if set(data) != {"action", "revision", "files"} or data["action"] != "sync":
+            raise ValueError
+        files = data["files"]
+        if type(data["revision"]) is not int or not isinstance(files, dict) or not 2 <= len(files) <= 8:
+            raise ValueError
+        if "profile.md" not in files:
+            raise ValueError
+        files = files.copy()
+        for name, raw in files.items():
+            dispatch._text(name, 80)
+            if name != "profile.md" and not re.fullmatch(r"knowledge/[a-z][a-z0-9-]{0,31}\.md", name):
+                raise ValueError
+            if not isinstance(raw, str):
+                raise ValueError
+            raw = dispatch._text(raw.replace("\r\n", "\n").replace("\r", "\n"), 4000)
+            files[name] = raw
+            note = desk.library_note(raw)
+            if not raw.startswith("# ") or not note["title"].strip() or not note["body"]:
+                raise ValueError
+        db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT revision, files FROM library WHERE slot=1").fetchone()
+    revision, saved = (row[0], json.loads(row[1])) if row else (0, {})
+    if snapshot:
+        return {"revision": revision, "files": saved}
+    if data:
+        if data["revision"] != revision or (saved and saved.keys() != files.keys()):
+            raise desk.Conflict("Library changed. Review the current files before syncing.")
+        if saved != files:
+            revision += 1
+            db.execute("INSERT OR REPLACE INTO library VALUES (1, ?, ?)", (revision, json.dumps(files)))
+            saved = files
+        if disk_library():
+            raise desk.Conflict("Files appeared on disk. Review the Library before syncing.")
+        db.commit()
+    if saved:
+        result["profile"] = saved["profile.md"]
+        result["knowledge"] = [desk.library_note(saved[name]) for name in sorted(saved) if name != "profile.md"]
+    return dict(result, revision=revision, filenames=sorted(saved))
+
+
 def run(path, data, enabled):
     with closing(desk.connect()) as db:
         if path == "/worker":
@@ -51,7 +116,7 @@ def run(path, data, enabled):
         if path == "/api/jobs":
             return dispatch.request(db, data, enabled, inventory_root=desk.LOCAL / "inventory")
         if path == "/api/library":
-            return dict(desk.library(db), blog=bool(desk.delivery.REPO and os.environ.get("GH_TOKEN")))
+            return web_library(db, data)
         if path == "/api/inventory":
             targets = dispatch.request(db, {"action": "list"}, enabled)["targets"]
             projects = {p for target in enabled for p in targets[target]["projects"]} | {"scratch"}
@@ -92,6 +157,7 @@ def create():
         raise ValueError("Use a private data volume without symlinks.")
     with closing(desk.connect()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS library (slot INTEGER PRIMARY KEY, revision INTEGER, files TEXT)")
         dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
         access = dot.Access(db, json.dumps([origin, keys], sort_keys=True))
     sessions = {}

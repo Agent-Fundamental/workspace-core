@@ -301,6 +301,9 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
             assert (await guest.post("/dot/start", json={}, headers={"origin":"https://other.org"})).status_code == 403
             code = (await guest.post("/dot/start", json={})).json()["code"]
             assert (await owner.post("/api/login", json={"key": key})).is_success
+            sync = dict(action="sync", revision=0, files={"profile.md": "# Owner\nPrivate profile",
+                                                         "knowledge/topic.md": "# Topic\nPrivate topic"})
+            assert (await owner.post("/api/library", json=sync)).is_success
             assert (await owner.post("/api/inventory", json={"action":"list"})).json()["projects"] == ["scratch"]
             assert (await owner.post("/dot/start", json={})).status_code == 403
             link = dict(action="link", project="scratch", notes=[], code=code, proposals=False)
@@ -323,6 +326,9 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
             trusted = dict(link, **start.json(), proposals=True, persistent=True, auto=policy)
             state = (await owner.post("/api/dot", json=trusted)).json()
             assert state["auto"] == policy and state["persistent"]
+            assert (await guest.post("/api/library", json=sync)).status_code == 401
+            reply = await guest.post("/dot/api", json={"action": "read"})
+            assert reply.json()["context"] == "" and "Private profile" not in reply.text and "Private topic" not in reply.text
             assert (await guest.get("/health")).json()["ready"]
             opts["transport"] = httpx.ASGITransport(app=gateway.create())
             assert (await guest.get("/health")).status_code == 503

@@ -90,7 +90,52 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             if restart:
                 result = await user.post("/api/draft", json={"id": "b" * 32})
                 assert result.json()["draft"]["body"] == "Example"
+                library = (await user.post("/api/library", json={})).json()
+                assert library["revision"] == 2 and library["profile"] == "# Owner\nUpdated"
+                assert library["filenames"] == ["knowledge/code.md", "profile.md"]
+                assert library["knowledge"] == [{"title": "Code", "body": "Private rules"}]
                 return
+            files = {"profile.md": "# Owner\r\n" + "x" * 3992, "knowledge/code.md": "# Code\r\n\r\nPrivate rules\r\n"}
+            sync = dict(action="sync", revision=0, files=files)
+            for invalid in ({"sources.md": "# Sources\nPrivate"}, {"knowledge/../private.md": "# Data\nValue"},
+                            {"knowledge/sk-abcdefghijklmnop.md": "# Example\nText"},
+                            {"profile.md": "# Long\n" + "x" * 4000},
+                            {"profile.md": "# Owner\n" + keys["pc"]}, {"knowledge/code.md": "# Empty"}):
+                assert (await user.post("/api/library", json=dict(sync, files=files | invalid))).status_code == 400
+            (tmp_path / "profile.md").touch()
+            assert (await user.post("/api/library", json={"action": "snapshot"})).status_code == 409
+            (tmp_path / "profile.md").write_bytes(b"\xff")
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "profile.md").unlink()
+            (tmp_path / "Profile.md").touch()
+            assert (await user.post("/api/library", json={})).is_success
+            expect = 409 if (tmp_path / "profile.md").exists() else 200
+            assert (await user.post("/api/library", json={"action": "snapshot"})).status_code == expect
+            (tmp_path / "Profile.md").unlink()
+            (tmp_path / "knowledge").symlink_to(tmp_path / "missing")
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "knowledge").unlink()
+            (tmp_path / "knowledge").touch()
+            assert (await user.post("/api/library", json={})).is_success
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "knowledge").unlink()
+            initial = (await user.post("/api/library", json=sync)).json()
+            assert initial["revision"] == 1 and initial["profile"] == "# Owner\n" + "x" * 3992
+            snapshot = (await user.post("/api/library", json={"action": "snapshot"})).json()
+            assert snapshot == {"revision": 1, "files": {k: v.replace("\r\n", "\n") for k, v in files.items()}}
+            sync["revision"] = 1
+            assert (await user.post("/api/library", json=sync)).json()["revision"] == 1
+            renamed = {"profile.md": files["profile.md"], "knowledge/new.md": "# New\nOther"}
+            assert (await user.post("/api/library", json=dict(sync, files=renamed))).status_code == 409
+            files["profile.md"] = "# Owner\nUpdated"
+            assert (await user.post("/api/library", json=sync)).json()["revision"] == 2
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "pending.md").touch()
+            disk = (await user.post("/api/library", json={})).json()
+            assert disk["revision"] is None and not disk["profile"] and not disk["knowledge"]
+            assert (await user.post("/api/library", json=dict(sync, revision=2))).status_code == 409
+            (tmp_path / "pending.md").unlink()
+            assert (await user.post("/api/inventory", json={"action": "list"})).json()["items"] == []
             draft = dict(id="b" * 32, rev=0, title="Title", summary="", slug="example", body="Example", kind="Note")
             assert (await user.post("/api/save", json=draft)).is_success
             assert (await user.post("/api/save", json=draft)).status_code == 409
@@ -118,6 +163,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
                 reply = await pc.post("/worker", json=CLAIM, headers={"authorization": "Bearer " + keys[role]})
                 assert reply.status_code == code
             assert "Test note" in reply.json()["job"]["prompt"]
+            assert "Private rules" not in reply.text and "Updated" not in reply.text
 
     previous = os.umask(0o077)
     try:

@@ -45,6 +45,11 @@ def read(path, base=ROOT):
     return target.read_text(encoding="utf-8")
 
 
+def library_note(markdown):
+    title, _, body = markdown.partition("\n")
+    return {"title": title.lstrip("# "), "body": body.strip()}
+
+
 def library(db):
     data = {name: read(name + ".md", runner.DATA) if (runner.DATA / (name + ".md")).exists() else ""
             for name in ("profile", "pending", "sources")}
@@ -53,8 +58,7 @@ def library(db):
     data["blogUrl"] = url.rstrip("/") if re.fullmatch(r"https://[a-zA-Z0-9.-]+/?", url) else ""
     data["knowledge"] = []
     for path in sorted((runner.DATA / "knowledge").glob("*.md")):
-        title, _, body = read(path.relative_to(runner.DATA), runner.DATA).partition("\n")
-        data["knowledge"].append({"title": title.lstrip("# "), "body": body.strip()})
+        data["knowledge"].append(library_note(read(path.relative_to(runner.DATA), runner.DATA)))
     fields = ("id", "title", "rev", "updated", "pr")
     drafts = [{k: doc.get(k) for k in fields} for (raw,) in db.execute("SELECT doc FROM drafts")
               for doc in (json.loads(raw),)]
