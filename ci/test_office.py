@@ -8,6 +8,8 @@ import install_office
 def test_office_isolation():
     assert set(desk.office.ASSETS) <= gateway.PUBLIC
     assert all(desk.ASSETS[path] == value for path, value in desk.office.ASSETS.items())
+    from starlette.responses import FileResponse
+    assert isinstance(gateway.office_response('office/app.js', 'text/javascript'), FileResponse)
     csp = desk.office.CSP
     assert 'sandbox allow-scripts;' in csp
     assert 'allow-same-origin' not in csp
@@ -20,6 +22,7 @@ def test_office_isolation():
     assert 'worker: false' in app
     assert '25 * 1024 * 1024' in app
     assert 'editable:false' in app
+    assert 'allowEdit:false' in app
     with pytest.raises(ValueError, match='checksum'):
         install_office.install(b'untrusted bundle')
 
@@ -37,6 +40,7 @@ let mounted = 0;
 const engine = {mount(node, options) {
   mounted++;
   assert.equal(options.editable, false);
+  assert.equal(options.allowEdit, false);
   assert.equal(options.comments, false);
   assert.equal(options.fileMenu, false);
   assert.equal(options.worker, false);
@@ -51,6 +55,10 @@ for (const file of [{name:'bad.html',size:1},{name:'big.docx',size:26214401},{na
   element('input').files = [file]; element('input').onchange();
 }
 assert.equal(mounted,0);
+element('#language').onclick();
+assert.match(element('[role=status]').textContent, /Chọn/);
+element('#language').onclick();
+assert.match(element('[role=status]').textContent, /Choose/);
 element('input').files = [{name:'safe.DOCX',size:26214400}];
 element('input').onchange();
 assert.equal(mounted,1);

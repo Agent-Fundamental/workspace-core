@@ -12,7 +12,7 @@ import time
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 import desk
@@ -42,7 +42,7 @@ def response(data, status=200):
 def office_response(asset, mime):
     headers = {**HEADERS, "Content-Security-Policy": desk.office.CSP,
                "Cross-Origin-Resource-Policy": "cross-origin"}
-    return Response(desk.read("web/" + asset), media_type=mime, headers=headers)
+    return FileResponse(desk.ROOT / "web" / asset, media_type=mime, headers=headers)
 
 
 def valid(token, digest):
@@ -157,7 +157,7 @@ def create():
                     return response({}, 401)
                 asset = "login.html"
             if path in desk.office.ASSETS:
-                return await run_in_threadpool(office_response, asset, mime)
+                return office_response(asset, mime)
             text = desk.read("web/" + asset)
             if asset == "index.html":
                 text = text.replace('<html lang="vi">', '<html lang="vi" data-web>')
