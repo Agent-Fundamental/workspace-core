@@ -6,6 +6,7 @@
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   let duration, cap, removeLimit, settingsSummary;
   let conversations, threadView, threadTitle, routeSummary, routeDetails, modeInfo, askButton, taskButton, planButton;
+  let sessionList, sessionSummary;
   let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute;
   const activeStates = ['queued', 'running', 'stopping'];
   const cards = new Map();
@@ -147,7 +148,12 @@
     budget = node('p', header, 'rq-budget');
     mountDot();
     const workspace = node('div', root, 'rq-workspace');
-    const sidebar = node('aside', workspace, 'rq-sidebar');
+    const sidebar = node('details', workspace, 'rq-sidebar');
+    sessionList = sidebar;
+    const desktop = matchMedia('(min-width: 701px)');
+    sidebar.open = desktop.matches;
+    desktop.addEventListener('change', event => { sidebar.open = event.matches; });
+    sessionSummary = label(node('summary', sidebar), 'Hội thoại', 'Conversations');
     const fresh = label(node('button', sidebar, 'rq-new'), 'Cuộc trò chuyện mới', 'New chat');
     fresh.type = 'button';
     fresh.onclick = () => selectThread(null);
@@ -168,8 +174,9 @@
     prompt = field(form, 'textarea', 'Bạn muốn làm gì?', 'What would you like to do?');
     prompt.required = true;
     prompt.maxLength = 4000;
-    prompt.rows = 4;
-    const modes = node('div', form, 'rq-modes');
+    prompt.rows = 2;
+    const actions = node('div', form, 'rq-actions');
+    const modes = node('div', actions, 'rq-modes');
     askButton = label(node('button', modes), 'Hỏi đáp', 'Ask');
     taskButton = label(node('button', modes), 'Giao việc', 'Task');
     planButton = label(node('button', modes), 'Tách việc', 'Break into tasks');
@@ -177,9 +184,11 @@
       button.type = 'button';
       button.onclick = () => { mode = value; renderControls(); };
     }
-    modeInfo = node('small', form, 'rq-mode-info');
-    routeDetails = node('details', form, 'rq-settings rq-destination');
-    routeSummary = node('summary', routeDetails);
+    routeSummary = node('p', form, 'rq-route-summary');
+    routeDetails = node('details', form, 'rq-settings rq-options');
+    settingsSummary = node('summary', routeDetails);
+    routeDetails.addEventListener('invalid', () => { routeDetails.open = true; }, true);
+    modeInfo = node('small', routeDetails, 'rq-mode-info');
     const fields = node('div', routeDetails, 'rq-fields rq-route');
     target = field(fields, 'select', 'Thiết bị', 'Destination');
     agent = field(fields, 'select', 'Trợ lý', 'Agent');
@@ -193,24 +202,22 @@
         }
       }
     } catch (_) {}
-    form.append(document.getElementById('context-picker'));
-    label(node('small', form), 'Chỉ ghi chú đã chọn được gửi cùng yêu cầu. Tổng tối đa 4.000 ký tự.',
-      'Only selected notes go with the prompt. 4,000 characters total.');
+    routeDetails.append(document.getElementById('context-picker'));
+    label(node('small', routeDetails), 'Chỉ gửi ghi chú đã chọn với tin nhắn này.',
+      'Only selected notes go with this message.');
     agent.onchange = project.onchange = () => renderControls();
-    const settings = node('details', form, 'rq-settings');
-    settingsSummary = node('summary', settings);
-    settings.addEventListener('invalid', () => { settings.open = true; }, true);
-    const limits = node('div', settings, 'rq-limits');
+    const limits = node('div', routeDetails, 'rq-limits');
     due = field(limits, 'input', 'Giờ địa phương (trống để chạy ngay)', 'Local start (blank for now)');
     due.type = 'datetime-local';
     minutes = field(limits, 'input', 'Giới hạn chạy (phút)', 'Runtime limit (min)');
     Object.assign(minutes, {type: 'number', min: '1', max: '60', step: '1', value: '5', required: true});
-    submit = label(node('button', form, 'rq-submit'), 'Gửi', 'Send');
+    submit = label(node('button', actions, 'rq-submit'), 'Gửi', 'Send');
     submit.type = 'submit';
     feedback = node('p', threadView, 'rq-message');
     feedback.setAttribute('role', 'status');
     connection = node('p', root, 'rq-message');
     connection.setAttribute('role', 'status');
+    form.onchange = () => renderSettings();
     form.oninput = () => {
       due.setCustomValidity('');
       prompt.setCustomValidity('');
@@ -219,6 +226,12 @@
       renderSettings();
     };
     target.onchange = () => { agent.replaceChildren(); renderControls(); };
+    prompt.onkeydown = event => {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    };
     form.onsubmit = create;
   }
 
@@ -282,12 +295,15 @@
     askButton.setAttribute('aria-pressed', String(mode === 'ask'));
     taskButton.setAttribute('aria-pressed', String(mode === 'task'));
     planButton.setAttribute('aria-pressed', String(mode === 'plan'));
+    prompt.placeholder = t('Nhắn tin...', 'Message...');
     prompt.maxLength = mode === 'plan' ? 3600 : mode === 'ask' ? 3800 : 4000;
-    modeInfo.textContent = t('Mỗi tin nhắn là một việc riêng, tính phút như thường. ', 'Each message is a fresh job, billed in minutes. ') +
+    modeInfo.textContent = t('Mỗi tin nhắn là một việc riêng, tính phút như thường. ', 'Each message is a fresh job using your minute budget. ') +
       (mode === 'plan' ? t('Tạo danh sách việc nháp để bạn chọn giao. ', 'Draft a task list for you to choose from. ') : mode === 'ask' ? t('Hỏi đáp chỉ yêu cầu thảo luận, không đảm bảo chế độ chỉ đọc. ', 'Ask requests discussion only; it does not enforce read-only access. ') : '') +
       t('Đính kèm hội thoại gần nhất trong 4.000 ký tự; không dùng lại ghi chú cũ.', 'Recent dialogue fits within 4,000 characters; earlier notes are not reused.');
     routeSummary.textContent = [machines[target.value] || target.value, agents[agent.value] || agent.value, project.value].filter(Boolean).join(' / ') +
-      (selectedThread ? t(' - cố định', ' - fixed') : '');
+      (selectedThread ? t(' (cố định)', ' (fixed)') : '') +
+      (snapshot ? ' · ' + Math.max(0, snapshot.budget.limit - snapshot.budget.used) + t(' phút còn lại', ' min left') : '') +
+      (due.value ? ' · ' + t('Đã lên lịch', 'Scheduled') : '');
     routeDetails.classList.toggle('rq-fixed', !!selectedThread);
     submit.disabled = writing || busyThread || (!!selectedThread && !threadJobs().length) || !machine?.enabled || !machine.agents.includes(agent.value) || !available;
     renderSettings();
@@ -301,9 +317,9 @@
   }
 
   function renderSettings() {
-    settingsSummary.textContent = [t('Tùy chọn', 'Options'),
-      due.value ? t('Đã lên lịch', 'Scheduled') : t('Chạy ngay', 'Run now'),
-      minutes.value + t(' phút tối đa', ' min limit')].join(' · ');
+    settingsSummary.textContent = t('Tùy chọn', 'Settings') + ' · ' + minutes.value + t(' phút tối đa', ' min limit') +
+      (window.inventoryUI.ids().length ? ' · ' + window.inventoryUI.ids().length + t(' ghi chú', ' notes') : '') +
+      (due.value ? ' · ' + t('Đã lên lịch', 'Scheduled') : '');
   }
 
   function threadJobs(id = selectedThread) {
@@ -330,7 +346,11 @@
     retry = notice = null;
     window.inventoryUI.reset();
     render();
-    prompt.focus({preventScroll: true});
+    if (!matchMedia('(min-width: 701px)').matches) sessionList.open = false;
+    requestAnimationFrame(() => {
+      if (selectedThread) list.lastElementChild?.scrollIntoView({block: 'end'});
+      prompt.focus({preventScroll: true});
+    });
   }
 
   function renderConversations() {
@@ -357,24 +377,23 @@
     }
     for (const button of root.querySelectorAll('[data-filter]')) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
     empty.hidden = !!conversations.children.length;
-    threadTitle.textContent = selectedThread ? threadJobs()[0]?.prompt || t('Hội thoại không còn khả dụng', 'Conversation unavailable') : t('Bắt đầu từ một ý tưởng', 'Start with an idea');
+    threadTitle.textContent = selectedThread ? t('Hội thoại', 'Conversation') : t('Bắt đầu từ một ý tưởng', 'Start with an idea');
   }
 
   function makeCard(id) {
-    const card = node('article', null, 'rq-card');
-    const top = node('div', card, 'rq-top');
-    const route = node('span', top);
-    const status = node('span', top, 'rq-state');
-    const title = node('h3', card);
-    const meta = node('p', card, 'rq-meta');
-    const details = node('details', card);
-    details.open = true;
-    const summary = node('summary', details);
+    const card = node('article', null, 'rq-turn');
+    const title = node('div', card, 'rq-user');
+    const output = node('div', card, 'rq-answer');
+    const details = node('details', card, 'rq-turn-details');
+    const heading = node('summary', details);
+    const status = node('span', heading, 'rq-state');
+    const summary = node('span', heading);
+    const route = node('p', details, 'rq-meta');
+    const meta = node('p', details, 'rq-meta');
+    const usage = node('p', details, 'rq-meta');
     const link = node('a', details, 'rq-link');
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    const output = node('pre', details);
-    const usage = node('p', details, 'rq-meta');
     const keep = node('button', details, 'rq-link');
     keep.type = 'button';
     const suggestions = node('div', card, 'rq-suggestions');
@@ -403,7 +422,7 @@
       row.status.dataset.status = job.status;
       row.meta.textContent = (job.due ? t('Đã lên lịch', 'Scheduled') : t('Đã tạo', 'Created')) + ' ' +
         date.format((job.due || job.created) * 1000) + ' · ' + job.minutes + ' ' + t('phút tối đa', 'min limit');
-      row.summary.textContent = t('Đầu ra và chi phí', 'Output and cost');
+      row.summary.textContent = ' · ' + t('Chi tiết', 'Details');
       const url = job.output.split('\n', 1)[0];
       row.link.hidden = job.target !== 'hub' || !/^https:\/\/cc\.khoindq\.com\/#\/s\/[A-Za-z0-9_]{1,128}$/.test(url);
       if (!row.link.hidden) {
@@ -412,9 +431,7 @@
       }
       const content = job.output || t('Chưa có đầu ra.', 'No output yet.');
       if (row.output.textContent !== content) {
-        const end = row.output.scrollHeight - row.output.clientHeight - row.output.scrollTop < 4;
         row.output.textContent = content;
-        if (end) row.output.scrollTop = row.output.scrollHeight;
       }
       const unknown = t('chưa rõ', 'unknown');
       const parts = ['Tokens: ' + (job.tokens?.toLocaleString(locale) ?? unknown)];
@@ -483,12 +500,12 @@
       payload.thread = selectedThread;
       payload.after = jobs[jobs.length - 1]?.id;
     }
-    const key = JSON.stringify(payload);
+    const key = JSON.stringify({...payload, after: undefined});
     if (retry?.key !== key) {
       const bytes = crypto.getRandomValues(new Uint8Array(16));
-      retry = {key, id: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')};
+      retry = {key, payload, id: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')};
     }
-    mutate({...payload, id: retry.id});
+    mutate({...retry.payload, id: retry.id});
   }
 
   function schedule(delay) {

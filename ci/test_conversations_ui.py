@@ -30,8 +30,14 @@ def test_conversation_ui_in_chrome(tmp_path):
         const body = JSON.parse(options?.body || '{}');
         if (body.action === 'create') {
           window.sent.push(body);
+          const fail = window.failNext;
+          window.failNext = false;
           window.fixture.jobs.unshift({...job(body.id,'queued',body.mode,body.prompt),
             ...body, thread:body.thread || body.id, created:2, output:''});
+          if (fail) {
+            window.fixture.jobs[0].status = 'done';
+            throw Error('Fixture response lost');
+          }
         }
         return {ok:true,json:async()=>window.fixture};
       };
@@ -49,7 +55,7 @@ def test_conversation_ui_in_chrome(tmp_path):
         document.querySelector('[data-filter=reviewing]').click();
         check(document.querySelectorAll('.rq-conversation').length === 1,'review filter');
         document.querySelector('.rq-conversation').click();
-        check(document.querySelector('.rq-list pre').textContent === 'Fixture feedback','visible output');
+        check(document.querySelector('.rq-answer').textContent === 'Fixture feedback','visible output');
         check([...route].every(select => select.disabled),'fixed route');
         prompt.value = 'Please explain the tradeoff';
         form.requestSubmit();
@@ -72,6 +78,23 @@ def test_conversation_ui_in_chrome(tmp_path):
         form.requestSubmit();
         await wait();
         check(window.sent[2].mode === 'plan' && !window.sent[2].thread && !window.sent[2].after,'new plan command');
+        window.fixture.jobs[0].status = 'done';
+        window.remote.close(); window.remote.open();
+        await wait();
+        prompt.value = 'Explain the next step';
+        window.failNext = true;
+        form.requestSubmit();
+        await wait();
+        window.remote.close(); window.remote.open();
+        await wait();
+        const uncertain = window.sent[3];
+        check(prompt.value === 'Explain the next step','retain uncertain draft');
+        prompt.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', shiftKey:true, bubbles:true}));
+        prompt.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true}));
+        check(window.sent.length === 4,'newline and IME do not send');
+        prompt.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+        await wait();
+        check(window.sent[4].id === uncertain.id && window.sent[4].after === uncertain.after,'idempotent retry after lost response');
         document.title = 'conversation passed';
       });
     </script></body>""")

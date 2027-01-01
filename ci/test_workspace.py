@@ -699,7 +699,7 @@ def test_composer_in_chrome(tmp_path):
         check(form.querySelector('label').contains(prompt));
         check(target.value === 'hub' && agent.value === 'claude');
         localStorage.removeItem('workspace.job-route');
-        check(!form.querySelector('.rq-settings:not(.rq-destination)').open);
+        check(!form.querySelector('.rq-options').open);
         project.add(new Option('Removed project', 'removed'));
         project.value = 'removed';
         project.dispatchEvent(new Event('change', {bubbles:true}));
@@ -711,12 +711,12 @@ def test_composer_in_chrome(tmp_path):
         const runtime = form.querySelector('[type=number]');
         runtime.value = '0';
         form.requestSubmit();
-        check(!window.created && form.querySelector('.rq-settings:not(.rq-destination)').open);
+        check(!window.created && form.querySelector('.rq-options').open);
         runtime.value = '5';
-        form.querySelector('.rq-settings:not(.rq-destination)').open = false;
+        form.querySelector('.rq-options').open = false;
         due.value = '2020-01-01T12:00';
         form.requestSubmit();
-        check(!window.created && !due.checkValidity() && form.querySelector('.rq-settings:not(.rq-destination)').open);
+        check(!window.created && !due.checkValidity() && form.querySelector('.rq-options').open);
         due.value = '';
         form.dispatchEvent(new Event('input', {bubbles:true}));
         form.requestSubmit();

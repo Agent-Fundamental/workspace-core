@@ -161,12 +161,38 @@ main:has(> #remote-view:not([hidden])) { width: min(1100px, 92%); }
 .rq-fixed .rq-fields { opacity: .7; }
 .rq-suggestions { display: grid; gap: 8px; margin-top: 12px; }
 .rq-suggestion { min-height: 44px; text-align: start; padding: 10px 12px; border: 1px solid var(--line); color: var(--green); border-radius: 10px; }
-.rq-thread .rq-card { border-radius: 12px; }
-.rq-thread .rq-card pre { max-height: none; }
 @media (max-width: 700px) {
   .rq-workspace { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .rq-conversations { max-height: 220px; overflow: auto; }
   .rq-filters { margin-block: 8px; }
   .rq-new { width: 100%; }
   .rq-composer { padding: 16px; }
+}
+
+.rq-sidebar > summary { min-height: 44px; color: var(--green); cursor: pointer; }
+.rq-turn { padding: 8px 0 20px; min-width: 0; overflow-wrap: anywhere; }
+.rq-user { margin: 0 0 20px auto; max-width: 85%; width: fit-content; border-radius: 18px 18px 4px 18px; background: #e9eee7; padding: 12px 16px; white-space: pre-wrap; }
+.rq-answer { white-space: pre-wrap; line-height: 1.65; font: inherit; }
+.rq-turn-details { margin-top: 10px; font-size: 13px; }
+.rq-turn-details summary { min-height: 44px; cursor: pointer; color: var(--soft); }
+.rq-turn-details .rq-state { padding: 0; background: none; font-size: inherit; }
+.rq-turn-details p { margin: 4px 0; }
+.rq-composer { padding: 14px 16px; gap: 8px; border-radius: 16px; }
+.rq-composer > label > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.rq-composer textarea { min-height: 70px; border: 0; padding: 4px 0; background: transparent; }
+.rq-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rq-actions .rq-submit { justify-self: auto; }
+.rq-route-summary { font-size: 12px; color: var(--soft); margin: 0; overflow-wrap: anywhere; }
+.rq-options > summary { min-height: 32px; padding: 5px 0; font-size: 12px; }
+.rq-options > :not(summary) { margin-bottom: 12px; }
+.rq-options .rq-fields { padding-top: 12px; }
+.rq-mode-info { display: block; }
+@media (min-width: 701px) {
+  .rq-sidebar > summary { display: none; }
+}
+@media (max-width: 700px) {
+  .rq-sidebar .rq-new { margin-top: 8px; }
+  .rq-composer { padding: 12px; }
+  .rq-modes button { padding: 8px; font-size: 12px; }
+  .rq-user { max-width: 93%; }
 }
