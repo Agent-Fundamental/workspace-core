@@ -149,13 +149,21 @@ def test_concurrent_office_install(tmp_path, monkeypatch):
     monkeypatch.setattr(install_office, 'SHA256', hashlib.sha256(data).hexdigest())
     monkeypatch.setattr(install_office, '__file__', str(tmp_path / 'install_office.py'))
     original = install_office.tempfile.NamedTemporaryFile
-    barrier, names = threading.Barrier(2), []
+    barrier, names, outputs = threading.Barrier(2), [], {}
     def temporary(*args, **kwargs):
         output = original(*args, **kwargs)
         names.append(output.name)
+        outputs[output.name] = output
         barrier.wait(timeout=5)
         return output
     monkeypatch.setattr(install_office.tempfile, 'NamedTemporaryFile', temporary)
+    replace = Path.replace
+    def publish(path, destination):
+        import stat
+        assert outputs[str(path)].closed
+        assert stat.S_IMODE(path.stat().st_mode) == 0o644
+        return replace(path, destination)
+    monkeypatch.setattr(Path, 'replace', publish)
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(install_office.install, [data, data]))
     assert len(set(names)) == 2

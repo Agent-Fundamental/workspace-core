@@ -34,15 +34,16 @@ def install(data):
         page = page.replace('<script src="/office/' + name + '"></script>', '<script>' + source + '</script>')
     policy = '<meta http-equiv="Content-Security-Policy" content="script-src ' + ' '.join(hashes) + '">'
     page = page.replace('<meta charset="utf-8">', '<meta charset="utf-8">' + policy, 1)
-    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target,
-                                     prefix='preview-', suffix='.tmp', delete=False) as output:
-        temporary = Path(output.name)
-        try:
+    output = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target,
+                                         prefix='preview-', suffix='.tmp', delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
             output.write(page)
-            output.flush()
-            temporary.replace(target / 'preview.html')
-        finally:
-            temporary.unlink(missing_ok=True)
+        temporary.chmod(0o644)
+        temporary.replace(target / 'preview.html')
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':
