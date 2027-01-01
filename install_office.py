@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 import tarfile
+import tempfile
 import urllib.request
 
 URL = 'https://registry.npmjs.org/@p10node/office-engine/-/office-engine-0.24.0.tgz'
@@ -32,9 +33,15 @@ def install(data):
         page = page.replace('<script src="/office/' + name + '"></script>', '<script>' + source + '</script>')
     policy = '<meta http-equiv="Content-Security-Policy" content="script-src ' + ' '.join(hashes) + '">'
     page = page.replace('<meta charset="utf-8">', '<meta charset="utf-8">' + policy, 1)
-    temporary = target / 'preview.html.tmp'
-    temporary.write_text(page)
-    temporary.replace(target / 'preview.html')
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=target,
+                                     prefix='preview-', suffix='.tmp', delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.write(page)
+            output.flush()
+            temporary.replace(target / 'preview.html')
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 if __name__ == '__main__':

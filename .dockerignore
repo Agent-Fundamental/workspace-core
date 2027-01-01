@@ -21,4 +21,4 @@
 web/office/office-engine.embed.js
 
 web/office/preview.html
-web/office/preview.html.tmp
+web/office/preview-*.tmp

@@ -43,8 +43,10 @@ const assert = require('node:assert/strict');
 const elements = {};
 const element = selector => elements[selector] ||= {dataset:{}, files:[], textContent:'', click(){}};
 let mounted = 0;
+const pending = [];
 const engine = {mount(node, options) {
   mounted++;
+  pending.push(options);
   assert.equal(options.editable, false);
   assert.equal(options.allowEdit, false);
   assert.equal(options.comments, false);
@@ -84,10 +86,18 @@ element('input').files = [{name:'renamed.xlsx',size:bytes.length,
   arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length)}];
 await element('input').onchange();
 assert.equal(mounted,1);
+const rejection = element('[role=status]').textContent;
+pending[0].onLoad();
+assert.equal(element('[role=status]').textContent,rejection);
+pending[0].onError();
+assert.equal(element('[role=status]').textContent,rejection);
 const comment = Buffer.alloc(40); comment.writeUInt32LE(0x06054b50,5);
 const commentedEnd = Buffer.from(end); commentedEnd.writeUInt16LE(comment.length,20);
+const zip64Gap = Buffer.alloc(76);
+zip64Gap.writeUInt32LE(0x06064b50,0); zip64Gap.writeUInt32LE(0x07064b50,56);
 for (const [data, expected] of [
   [Buffer.concat([bytes.subarray(0,-22),commentedEnd,comment]),2],
+  [Buffer.concat([bytes.subarray(0,-22),zip64Gap,end]),2],
   [(() => {const copy=Buffer.from(bytes);copy.writeUInt16LE(1,12);return copy})(),2],
   [(() => {const copy=Buffer.from(bytes);copy.writeUInt16LE(45,10);return copy})(),2]
 ]) {
@@ -114,3 +124,41 @@ def test_office_file_and_company_boundaries(tmp_path, monkeypatch):
     handler.path, handler.command = '/office', 'GET'
     handler.reply = lambda status, body: status
     assert handler.request_data() == 404
+
+
+def test_concurrent_office_install(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import hashlib
+    import io
+    import tarfile
+    import threading
+    target = tmp_path / 'web' / 'office'
+    target.mkdir(parents=True)
+    (target / 'index.html').write_text('<meta charset="utf-8">' + ''.join(
+        '<script src="/office/' + name + '"></script>'
+        for name in ['office-engine.embed.js', 'app.js', 'shell.js']))
+    for name in ['app.js', 'shell.js']:
+        (target / name).write_text('void 0;')
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
+        for name in ['dist/office-engine.embed.js', 'LICENSE', 'dist/THIRD_PARTY_LICENSES.txt']:
+            info = tarfile.TarInfo('package/' + name)
+            info.size = 7
+            archive.addfile(info, io.BytesIO(b'void 0;'))
+    data = buffer.getvalue()
+    monkeypatch.setattr(install_office, 'SHA256', hashlib.sha256(data).hexdigest())
+    monkeypatch.setattr(install_office, '__file__', str(tmp_path / 'install_office.py'))
+    original = install_office.tempfile.NamedTemporaryFile
+    barrier, names = threading.Barrier(2), []
+    def temporary(*args, **kwargs):
+        output = original(*args, **kwargs)
+        names.append(output.name)
+        barrier.wait(timeout=5)
+        return output
+    monkeypatch.setattr(install_office.tempfile, 'NamedTemporaryFile', temporary)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(install_office.install, [data, data]))
+    assert len(set(names)) == 2
+    page = (target / 'preview.html').read_text()
+    assert 'script-src' in page and '<script src=' not in page
+    assert not list(target.glob('preview-*.tmp'))

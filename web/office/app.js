@@ -35,7 +35,7 @@ async function officeFile(file) {
     if (count === 65535 || count !== view.getUint16(end + 8, true)) return false;
     let at = view.getUint32(end + 16, true);
     const limit = at + view.getUint32(end + 12, true), names = new Set();
-    if (limit > end) return false;
+    if (limit !== end) return false;
     for (let i = 0; i < count; i++) {
       if (at + 46 > limit || view.getUint32(at, true) !== 0x02014b50) return false;
       if (view.getUint16(at + 6, true) >= 45 || (view.getUint16(at + 8, true) & 0x41)
@@ -77,7 +77,7 @@ picker.onchange = async () => {
   documentView = OfficeEngine.mount(viewer, {
     src: file, name: file.name, style: {height:'100%'}, editable:false, allowEdit:false, allowSave:false, allowDownload:false, comments:false, fileMenu:false, allowOpen:false,
     worker: false,
-    onError() { setStatus('Không đọc được tệp này.', 'This file could not be opened.'); },
-    onLoad() { setStatus(file.name); }
+    onError() { if (attempt === opening) setStatus('Không đọc được tệp này.', 'This file could not be opened.'); },
+    onLoad() { if (attempt === opening) setStatus(file.name); }
   });
 };
