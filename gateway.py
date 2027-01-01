@@ -130,7 +130,7 @@ def create():
         signed_in = sessions.get(cookie, 0) > time.monotonic()
         if google.client and req.method == "GET" and path == google_login.CALLBACK:
             try:
-                flow = google.consume(req.cookies.get(google_login.COOKIE), req.query_params)
+                name, *flow = google.consume(req.cookies, req.query_params)
                 await run_in_threadpool(google.verify, *flow)
             except Exception:
                 return Response('<meta charset="utf-8">Đăng nhập Google không thành công. <a href="/">Thử lại</a>',
@@ -138,7 +138,7 @@ def create():
             # A fresh same-site navigation sends the Strict owner cookie after Google's redirect.
             result = Response('<meta http-equiv="refresh" content="0;url=/"><a href="/">Workspace</a>',
                               media_type="text/html", headers=HEADERS)
-            result.delete_cookie(google_login.COOKIE, secure=True, httponly=True, samesite="lax")
+            result.delete_cookie(name, secure=True, httponly=True, samesite="lax")
             return sign_in(result)
         if req.method == "GET" and path in ASSETS:
             asset, mime = ASSETS[path]
@@ -201,9 +201,12 @@ def create():
                 return response(await run_in_threadpool(companion, data, guest))
             if path == "/api/login":
                 if google.client and data == {"method": "google"}:
-                    browser, url = google.begin()
+                    name, proof, url = google.begin()
                     result = response({"url": url})
-                    result.set_cookie(google_login.COOKIE, browser, secure=True, httponly=True, samesite="lax",
+                    previous = [k for k in req.cookies if re.fullmatch(google_login.COOKIE + r"[A-Za-z0-9_-]{43}", k)]
+                    for stale in previous[:-5]:
+                        result.delete_cookie(stale, secure=True, httponly=True, samesite="lax")
+                    result.set_cookie(name, proof, secure=True, httponly=True, samesite="lax",
                                       max_age=google_login.LIFETIME)
                     return result
                 if not valid(data.get("key"), keys["owner"]):

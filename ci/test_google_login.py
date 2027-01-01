@@ -7,6 +7,7 @@ import secrets
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from cryptography.fernet import InvalidToken
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from google.auth import crypt, jwt
@@ -30,12 +31,17 @@ def test_google_config_and_expiry(monkeypatch):
     monkeypatch.setenv("WORKSPACE_GOOGLE_CLIENT_SECRET", secrets.token_urlsafe())
     monkeypatch.setenv("WORKSPACE_GOOGLE_OWNER_EMAIL", "owner@gmail.com")
     login = google.GoogleLogin("https://desk.example.org")
-    browser, url = login.begin()
+    name, proof, url = login.begin()
     state = parse_qs(urlsplit(url).query)["state"][0]
-    deadline = google.time.monotonic() + google.LIFETIME
-    monkeypatch.setattr(google.time, "monotonic", lambda: deadline)
-    with pytest.raises(PermissionError):
-        login.consume(browser, QueryParams(state=state, code="expired"))
+    for _ in range(300):
+        login.begin()
+    assert login.consume({name: proof}, QueryParams(state=state, code="first"))[1] == "first"
+    name, proof, url = login.begin()
+    state = parse_qs(urlsplit(url).query)["state"][0]
+    deadline = time.time() + google.LIFETIME + 1
+    monkeypatch.setattr(time, "time", lambda: deadline)
+    with pytest.raises(InvalidToken):
+        login.consume({name: proof}, QueryParams(state=state, code="expired"))
 
 
 def test_google_owner_login(tmp_path, monkeypatch):
@@ -95,10 +101,13 @@ def test_google_owner_login(tmp_path, monkeypatch):
                               iat=now, exp=now + 300, email="owner@gmail.com", email_verified=True)
                 claims.update(override)
                 params = {"code": "once", "state": query["state"][0]}
-                browser = user.cookies[google.COOKIE]
+                name = google.COOKIE + params["state"]
+                browser = user.cookies[name]
                 user.cookies.clear()
                 assert (await user.get(google.CALLBACK, params=params)).status_code == 403
-                user.cookies.set(google.COOKIE, browser, domain="desk.example.org")
+                user.cookies.set(name, browser, domain="desk.example.org")
+                second = await user.post("/api/login", json={"method": "google"})
+                assert second.is_success and len(user.cookies) == 2
                 assert (await user.get(google.CALLBACK, params=dict(params, state="wrong"))).status_code == 403
                 result = await user.get(google.CALLBACK, params=params)
                 assert len(exchanges) == 1
@@ -108,7 +117,7 @@ def test_google_owner_login(tmp_path, monkeypatch):
                 assert query["code_challenge"] == [urlsafe_b64encode(digest).decode().rstrip("=")]
                 assert result.status_code == (403 if override else 200)
                 assert (gateway.COOKIE in user.cookies) == (not override)
-                user.cookies.set(google.COOKIE, browser, domain="desk.example.org")
+                user.cookies.set(name, browser, domain="desk.example.org")
                 assert (await user.get(google.CALLBACK, params=params)).status_code == 403
                 assert not exchanges
             assert (await user.post("/api/jobs", json={"action": "list"})).is_success

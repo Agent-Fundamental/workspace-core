@@ -1,20 +1,21 @@
 """Google OpenID Connect for the single personal Web owner."""
 import base64
+from collections import deque
 from functools import partial
 import hashlib
 import os
 import re
 import secrets
-import time
 from urllib.parse import urlencode
 
+from cryptography.fernet import Fernet
 from google.auth.transport.requests import Request
 from google.oauth2 import id_token
 import requests
 
 
 CALLBACK = "/auth/google/callback"
-COOKIE = "__Host-workspace-google"
+COOKIE = "__Host-workspace-google-"
 LIFETIME = 300
 
 
@@ -24,7 +25,8 @@ class GoogleLogin:
         self.secret = os.getenv("WORKSPACE_GOOGLE_CLIENT_SECRET", "")
         self.owner = os.getenv("WORKSPACE_GOOGLE_OWNER_EMAIL", "").lower()
         self.redirect = origin + CALLBACK
-        self.pending = {}
+        self.cipher = Fernet(Fernet.generate_key())
+        self.consumed = deque(maxlen=256)
         if any((self.client, self.secret, self.owner)) and not (
             re.fullmatch(r"[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com", self.client)
             and self.secret.strip() and re.fullmatch(r"[a-z0-9.]+@gmail\.com", self.owner)
@@ -32,27 +34,30 @@ class GoogleLogin:
             raise ValueError("Set all three Google sign-in variables for a single Gmail owner, or omit them all.")
 
     def begin(self):
-        now = time.monotonic()
-        self.pending = {k: v for k, v in self.pending.items() if v[0] > now}
-        if len(self.pending) >= 256:
-            raise TimeoutError
-        browser, state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(4))
-        self.pending[browser] = (now + LIFETIME, state, nonce, verifier)
+        state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+        proof = self.cipher.encrypt(f"{state}.{nonce}.{verifier}".encode()).decode()
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         query = urlencode(dict(client_id=self.client, redirect_uri=self.redirect, response_type="code",
                                scope="openid email", prompt="select_account", state=state, nonce=nonce,
                                code_challenge=challenge, code_challenge_method="S256"))
-        return browser, "https://accounts.google.com/o/oauth2/v2/auth?" + query
+        return COOKIE + state, proof, "https://accounts.google.com/o/oauth2/v2/auth?" + query
 
-    def consume(self, browser, query):
-        pending = self.pending.get(browser)
-        if not pending or pending[0] <= time.monotonic() or query.getlist("state") != [pending[1]]:
+    def consume(self, cookies, query):
+        states = query.getlist("state")
+        if len(states) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", states[0]):
             raise PermissionError
-        _, _, nonce, verifier = self.pending.pop(browser)
+        name = COOKIE + states[0]
+        if name not in cookies or states[0] in self.consumed:
+            raise PermissionError
+        state, nonce, verifier = self.cipher.decrypt(cookies[name].encode(), ttl=LIFETIME).decode().split(".")
+        if state != states[0]:
+            raise PermissionError
+        # Drop immediate replays locally. Google also enforces single-use authorization codes.
+        self.consumed.append(state)
         codes = query.getlist("code")
         if "error" in query or len(codes) != 1 or not 0 < len(codes[0]) <= 2048:
             raise PermissionError
-        return codes[0], nonce, verifier
+        return name, codes[0], nonce, verifier
 
     def verify(self, code, nonce, verifier):
         with requests.Session() as session:
