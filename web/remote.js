@@ -165,7 +165,7 @@
     form.append(document.getElementById('context-picker'));
     label(node('small', form), 'Chỉ ghi chú đã chọn được gửi cùng yêu cầu. Tổng tối đa 4.000 ký tự.',
       'Only selected notes go with the prompt. 4,000 characters total.');
-    project.onchange = () => renderControls();
+    agent.onchange = project.onchange = () => renderControls();
     const settings = node('details', form, 'rq-settings');
     settingsSummary = node('summary', settings);
     const limits = node('div', settings, 'rq-limits');
@@ -358,6 +358,7 @@
       due.setCustomValidity(t('Chọn thời điểm trong 30 ngày tới.', 'Choose a time within the next 30 days.'));
     }
     if (!prompt.value.trim()) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
+    if (!due.checkValidity() || !minutes.checkValidity()) settingsSummary.parentElement.open = true;
     if (!form.reportValidity()) return;
     const payload = {action: 'create', target: target.value, agent: agent.value, project: project.value,
       prompt: prompt.value.trim(), notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};

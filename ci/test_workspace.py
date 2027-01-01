@@ -695,11 +695,12 @@ def test_composer_in_chrome(tmp_path):
         const check = value => { if (!value) throw Error('composer regression'); };
         check(form.querySelector('label').contains(prompt));
         check(target.value === 'hub' && agent.value === 'claude');
+        localStorage.removeItem('workspace.job-route');
         check(!form.querySelector('.rq-settings').open);
         prompt.value = 'Summarize this fixture';
         due.value = '2020-01-01T12:00';
         form.dispatchEvent(new Event('submit', {cancelable:true}));
-        check(!window.created && !due.checkValidity());
+        check(!window.created && !due.checkValidity() && form.querySelector('.rq-settings').open);
         due.value = '';
         form.dispatchEvent(new Event('input', {bubbles:true}));
         form.dispatchEvent(new Event('submit', {cancelable:true}));
@@ -707,6 +708,13 @@ def test_composer_in_chrome(tmp_path):
         check(window.created.target === 'hub' && window.created.notes.length === 0);
         check(JSON.parse(localStorage.getItem('workspace.job-route')).target === 'hub');
         check(prompt.value === '' && due.value === '');
+        window.fixture.targets.hub.agents = ['gemini'];
+        window.remote.close(); window.remote.open();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        check(agent.value === 'claude' && form.querySelector('[type=submit]').disabled);
+        agent.value = 'gemini';
+        agent.dispatchEvent(new Event('change', {bubbles:true}));
+        check(!form.querySelector('[type=submit]').disabled);
         window.fixture.targets.hub.enabled = false;
         window.remote.close(); window.remote.open();
         await new Promise(resolve => setTimeout(resolve, 100));
