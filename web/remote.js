@@ -4,7 +4,7 @@
   let root, form, target, agent, project, prompt, minutes, due, submit, list, empty, budget, feedback, connection;
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
-  let duration, cap;
+  let duration, cap, removeLimit;
   const cards = new Map();
   const noteProjects = new Set();
   const labels = [];
@@ -65,13 +65,23 @@
       const auto = cap.disabled ? null : {agent:allow.value, minutes:Number(cap.value)};
       const scope = [project.value, names, duration.selectedOptions[0].textContent, allow.selectedOptions[0].textContent];
       if (auto) scope.push(auto.minutes + t(' phút mỗi việc', ' min per job'));
+      const uncapped = persistent && allow.value !== 'read';
+      if (uncapped) scope.push(t('Không giới hạn số lượt mỗi ngày', 'No daily request count limit'));
       if (!project.value || !confirm(scope.join('\n'))) return;
       dotRequest({action:'link', code:code.value.toLowerCase(), project:project.value, notes,
-        proposals:allow.value !== 'read', persistent, auto});
+        proposals:allow.value !== 'read', persistent, auto, uncapped});
     };
     access = node('div', dotPanel);
     access.hidden = true;
     review = node('div', access);
+    removeLimit = label(node('button', access, 'rq-link'), 'Bỏ giới hạn lượt', 'Remove request limit');
+    removeLimit.onclick = () => {
+      const id = access.dataset.id;
+      if (confirm(dotStatus.textContent + '\n\n' + t(
+        'Bỏ giới hạn 8 lượt mỗi ngày cho kết nối này? Vẫn áp dụng giới hạn phút. Tải lại trang Dot sau khi xác nhận.',
+        'Remove the daily eight-request limit for this pairing? Minute limits still apply. Reload the Dot page after confirming.'
+      ))) dotRequest({action:'remove_limit', id});
+    };
     const revoke = label(node('button', access, 'rq-link'), 'Ngắt kết nối', 'Revoke access');
     revoke.onclick = () => dotRequest({action:'revoke', id:access.dataset.id});
     dotPanel.ontoggle = () => { if (dotPanel.open) dotRequest(); };
@@ -93,9 +103,11 @@
       pairing.hidden = !!state.id;
       access.hidden = !state.id;
       access.dataset.id = state.id || '';
+      removeLimit.hidden = !(state.persistent && state.proposals && state.remaining != null);
       const policy = state.auto ? t('Tự duyệt', 'Auto-approve') + ' · PC / ' + agents[state.auto.agent] +
         ' · ' + state.auto.minutes + t(' phút mỗi việc', ' min per job') : state.proposals ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only');
       dotStatus.textContent = state.id ? state.project + ' · ' + policy +
+        (removeLimit.hidden ? '' : ' · ' + state.remaining + t('/8 lượt còn lại hôm nay (UTC)', '/8 left today (UTC)')) +
         ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleString() : '';
       const job = state.jobs?.find(j => j.status === 'pending');
       const route = state.routes?.[job?.agent];

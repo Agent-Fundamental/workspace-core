@@ -256,7 +256,8 @@ async function send(payload, signal, start, key) {
     byId('send-job').textContent = policy ? 'Run on PC' : 'Propose for owner approval';
     byId('status').textContent = data.project + ' · ' + data.budget.used + '/' + data.budget.limit +
       ' min · until ' + new Date(data.until * 1000).toLocaleString() +
-      (policy ? ' · PC / ' + policy.agent + ' · auto-approved up to ' + max + ' min per job' : '');
+      (policy ? ' · PC / ' + policy.agent + ' · auto-approved up to ' + max + ' min per job' : '') +
+      (data.persistent && data.proposals && data.remaining != null ? ' · ' + data.remaining + '/8 requests left today (UTC)' : '');
     byId('notes').textContent = data.context || 'No notes shared';
     byId('activity').textContent = JSON.stringify({routes: data.routes, activity: data.activity}, null, 2);
     byId('jobs').textContent = data.jobs.map(j =>
@@ -265,7 +266,7 @@ async function send(payload, signal, start, key) {
     const agent = form.elements.agent;
     const prior = agent.value;
     const routes = Object.keys(data.routes);
-    if (data.proposals && data.remaining === 0) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
+    if (data.proposals && data.remaining === 0 && !data.persistent) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
     await register(data.proposals);
     if (key) {
       signal?.throwIfAborted();

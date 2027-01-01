@@ -352,12 +352,14 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
 
         link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True,
                     auto=dict(agent="codex", minutes=5), **code)
-        for invalid in (dict(persistent=False), dict(notes=["private"]), dict(proposals=False),
+        for invalid in (dict(persistent=False), dict(notes=["private"]), dict(proposals=False), dict(uncapped=1),
+                        dict(uncapped=True, auto=None, persistent=False), dict(uncapped=True, auto=None, proposals=False),
                         dict(auto=dict(agent="claude", minutes=5)), dict(auto=dict(agent="codex", minutes=True))):
             with pytest.raises(ValueError):
                 request(dict(link, **invalid), None)
         state = request(link, None)
         assert state["until"] == now + 30 * dispatch.DAY
+        unlock = dict(action="remove_limit", id=state["id"])
         row = db.execute("SELECT state FROM dot_pair").fetchone()[0]
         assert token not in row and code["code"] not in row
         access = dot.Access(db)
@@ -387,7 +389,7 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         job["slot"] = request(dict(action="read"))["slot"]
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         state = request(job)
-        assert state["jobs"][0]["status"] == "queued" and state["remaining"] is None
+        assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
         access = dot.Access(db)
         assert request(job) == state
         assert request(dict(job, action="confirm")) == state
@@ -402,9 +404,23 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         for i in range(7):
             state = request(dict(job, prompt=str(i), slot=state["slot"]))
         legacy = json.loads(access.stored(db))
-        legacy.update(day=now // dispatch.DAY, used=8)
+        del legacy["uncapped"]
         with db:
             db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(legacy),))
+        access = dot.Access(db)
+        assert request(dict(action="read"))["remaining"] == 0
+        with pytest.raises(PermissionError):
+            request(unlock)
+        with pytest.raises(ValueError):
+            request(dict(unlock, id="stale"), None)
+        with pytest.raises(ValueError, match="Daily limit"):
+            request(dict(job, slot=state["slot"]))
+        now += dispatch.DAY
+        assert request(dict(action="read"))["remaining"] == 8
+        now -= dispatch.DAY
+        updated = request(unlock, None)
+        assert updated["remaining"] is None and updated["id"] == unlock["id"]
+        assert updated["until"] == state["until"] and updated["auto"] == state["auto"]
         access = dot.Access(db)
         state = request(dict(job, slot=state["slot"]))
         assert state["jobs"][-1]["id"] == state["submitted"]
@@ -470,7 +486,7 @@ def test_persistent_manual_review_and_rotation(tmp_path, monkeypatch):
     with closing(sqlite3.connect(":memory:")) as db:
         access = dot.Access(db, "first")
         token, code = access.start(None, db)
-        link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True, **code)
+        link = dict(action="link", project="scratch", proposals=True, notes=[], persistent=True, uncapped=True, **code)
         access.request(db, tmp_path, {"pc"}, link)
         with pytest.raises(ValueError):
             access.request(db, tmp_path, {"pc"}, dict(action="run", agent="codex", prompt="Test", minutes=1), token)
@@ -637,8 +653,10 @@ def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
         dispatch.request(db, dict(action="create", id=key, project="other" if i else "scratch", prompt="Test",
                                   target="pc", agent="codex", minutes=1, due=0), {"pc"})
         dispatch.request(db, dict(action="cancel", id=key), {"pc"})
-    monkeypatch.setattr(dot, "SHORT_PROPOSAL_LIMIT", 1)
+    monkeypatch.setattr(dot, "MAX_PROPOSALS", 1)
     state = access.request(db, tmp_path, {"pc"}, dict(action="link", project="scratch", notes=[], proposals=True, **pairing))
+    with pytest.raises(ValueError):
+        access.request(db, tmp_path, {"pc"}, dict(action="remove_limit", id=state["id"]))
     assert len(state["activity"]) == 1 and state["remaining"] == 1
     proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)
     job = access.request(db, tmp_path, {"pc"}, proposal, token)["jobs"][0]
