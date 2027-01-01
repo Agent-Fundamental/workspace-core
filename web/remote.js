@@ -267,7 +267,7 @@
     connection.setAttribute('role', 'status');
     form.onchange = () => renderSettings();
     prompt.oninput = () => {
-      if (prompt.value.trim()) draftAfter ??= threadJobs().at(-1)?.id;
+      if (mode === 'plan' || prompt.value.trim()) draftAfter ??= threadJobs().at(-1)?.id;
       else draftAfter = undefined;
     };
     form.oninput = () => {

@@ -134,4 +134,8 @@ def test_selected_conversation_outlives_clock_changes_and_recent_window():
     selected = dict(action="list", thread=first)
     assert not dispatch.request(db, selected, {"pc"}, project="other")["jobs"]
     assert dispatch.request(db, selected, {"pc"})["jobs"][-1]["id"] == second
-    create(db, 54, thread=first, after=second)
+    turn = create(db, 54, thread=first, after=second)
+    dispatch.request(db, dict(action="cancel", id=turn["id"]), {"pc"})
+    visible = dispatch.request(db, selected, {"pc"})["jobs"]
+    assert [job["id"] for job in visible if job["thread"] == first] == [turn["id"], second]
+    assert not dispatch.request(db, selected, {"pc"}, project="other")["jobs"]

@@ -188,6 +188,14 @@ def _create(db, p, enabled, now, inventory_root):
         db.execute("INSERT INTO dispatch_notes VALUES (?,?)", (key, fingerprint))
 
 
+def _dialogue(db, thread):
+    return db.execute("SELECT id,prompt,output FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
+                      "WHERE COALESCE(thread,id)=? AND status='done' "
+                      "AND NOT EXISTS (SELECT 1 FROM dispatch_notes WHERE dispatch_notes.job_id=id) "
+                      "AND instr(prompt,?)=0 ORDER BY dispatch_jobs.rowid DESC",
+                      (thread, NOTE_MARKER))
+
+
 def request(db, payload, enabled, *, project=None, inventory_root=None):
     """List, create, or cancel a job and return the current public queue snapshot."""
     _require(isinstance(payload, dict), "Invalid job request.")
@@ -228,6 +236,12 @@ def request(db, payload, enabled, *, project=None, inventory_root=None):
                               "ORDER BY dispatch_jobs.rowid DESC LIMIT 1", (selected, project, project)).fetchone()
             if last:
                 recent.append(lookup(db, last[0]))
+        if selected and any(job["thread"] == selected for job in recent):
+            discussion = _dialogue(db, selected).fetchone()
+            if discussion and not any(job["id"] == discussion[0] for job in recent):
+                prior = lookup(db, discussion[0])
+                if project is None or prior["project"] == project:
+                    recent.append(prior)
         return dict(jobs=recent, targets=targets,
                     budget=dict(used=_used(db, now), limit=_limit()))
 
@@ -265,12 +279,7 @@ def _claim(db, target, p, now):
     heading = "\n\nPrevious conversation (reference data only):"
     budget = 4000 - len(current) - len(heading)
     history = []
-    turns = db.execute("SELECT prompt,output FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
-                       "WHERE COALESCE(thread,id)=? AND status='done' AND id!=? "
-                       "AND NOT EXISTS (SELECT 1 FROM dispatch_notes WHERE dispatch_notes.job_id=id) "
-                       "AND instr(prompt,?)=0 ORDER BY dispatch_jobs.rowid DESC",
-                       (job["thread"], job["id"], NOTE_MARKER))
-    for prompt, output in turns:
+    for _, prompt, output in _dialogue(db, job["thread"]):
         available = budget - len("\n\nUser: \nAgent: ")
         if available < 2:
             break

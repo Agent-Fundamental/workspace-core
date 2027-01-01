@@ -135,6 +135,20 @@ def test_conversation_ui_in_chrome(tmp_path):
         form.requestSubmit();
         await wait();
         check(window.sent[6].id !== window.sent[5].id && window.sent[6].after === 'e'.repeat(32),'refresh after rejection');
+        window.fixture.jobs[0].status = 'done';
+        window.remote.close(); window.remote.open();
+        await wait();
+        form.querySelectorAll('.rq-modes button')[2].click();
+        prompt.value = 'Idea';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        prompt.value = '';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        window.fixture.jobs.unshift({...window.fixture.jobs[0],id:'f'.repeat(32),created:4});
+        window.remote.close(); window.remote.open();
+        await wait();
+        window.confirm = () => false;
+        form.requestSubmit();
+        check(window.sent.length === 7,'empty plan still checks for a newer turn');
         document.title = 'conversation passed';
       });
     </script></body>""")
