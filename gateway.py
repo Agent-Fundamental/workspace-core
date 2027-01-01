@@ -46,12 +46,14 @@ def valid(token, digest):
 
 def web_library(db, data):
     snapshot = data == {"action": "snapshot"}
+    root = desk.runner.DATA
+    disk = any((root / name).exists() or (root / name).is_symlink()
+               for name in ("profile.md", "sources.md", "pending.md")) or any((root / "knowledge").glob("*.md"))
+    if disk and data:
+        raise desk.Conflict("This Library is file-based. Use the normal Library view and update files on disk.")
     result = desk.library(db)
     result["blog"] = bool(desk.delivery.REPO and os.environ.get("GH_TOKEN"))
-    if result["knowledge"] or any((desk.runner.DATA / f"{name}.md").exists()
-                                  for name in ("profile", "sources", "pending")):
-        if data:
-            raise desk.Conflict("This Library is file-based. Use the normal Library view and update files on disk.")
+    if disk:
         return dict(result, revision=None, filenames=[])
     if data and not snapshot:
         if set(data) != {"action", "revision", "files"} or data["action"] != "sync":
