@@ -79,8 +79,8 @@
     label(node('summary', sharePanel), 'Thư viện cho Dot', 'Library for Dot');
     const shared = node('div', sharePanel, 'rq-panel');
     shareStatus = node('small', shared);
-    label(node('small', shared), 'Dot đọc từng tệp khi cần và có thể gửi nội dung xuống PC. Bản cập nhật cần chia sẻ lại.',
-      'Dot can read files on demand and include their contents in PC jobs. Share again to update the copy.');
+    label(node('small', shared), 'Dot đọc từng tệp khi cần và có thể dùng nội dung cho việc trên PC hoặc Hub. Bản cập nhật cần chia sẻ lại.',
+      'Dot can read files on demand and include their contents in PC or Hub jobs. Share again to update the copy.');
     const actions = node('div', shared);
     const share = label(node('button', actions, 'rq-submit'), 'Chia sẻ bản hiện tại', 'Share current snapshot');
     unshare = label(node('button', actions, 'rq-stop'), 'Ngừng chia sẻ', 'Stop sharing');
@@ -92,10 +92,13 @@
       try {
         const {revision, files} = await api('/api/library', {action:'snapshot'});
         if (!revision) throw Error(t('Đồng bộ thư viện trước.', 'Sync your Library first.'));
-        const warning = t('Chia sẻ các tệp sau với Dot? Dot có thể gửi nội dung xuống PC.',
-          'Share these files with Dot? Dot may send their contents to the PC.');
+        if (dotBusy || access.dataset.id !== request.id || Number(sharePanel.dataset.revision) !== request.revision) {
+          throw Error(t('Kết nối đang thay đổi. Hãy kiểm tra rồi thử lại.', 'Pairing changed or busy. Check and retry.'));
+        }
+        const warning = t('Chia sẻ các tệp sau với Dot? Dot có thể dùng nội dung trong việc trên PC hoặc đề xuất gửi tới Hub.',
+          'Share these files with Dot? Dot may use their contents in PC jobs or Hub proposals.');
         if (confirm([description, warning, ...Object.keys(files).sort()].join('\n'))) {
-          dotRequest({...request, snapshot:revision});
+          await dotRequest({...request, snapshot:revision});
         }
       } catch (error) {
         if (access.dataset.id === request.id) shareStatus.textContent = error.message;
