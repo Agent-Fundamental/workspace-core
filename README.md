@@ -23,6 +23,14 @@ Workers poll over HTTPS. Jobs may be scheduled up to 30 days ahead. Each claim r
 
 For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a trusted host only after confirming API compatibility, a private VM and permission to use a separate API token. The bridge opens a session at cc.khoindq.com and sends the prompt there. Its API token stays on the bridge host. Use one worker per destination. To revoke, remove its hash and restart Web. To rotate, generate fresh keys and replace only the affected hash and its private worker configuration.
 
+### Conversations in Work
+
+Start a chat with a question. Ask requests discussion only. Type `/break` or choose **Break into tasks** to get a numbered draft. Pick a suggestion, edit it and send in Task mode when ready. Neither discussion nor planning creates tasks automatically. These are instructions to the agent. Worker permissions are unchanged.
+
+Each message uses a separate queued run on the same device, agent and project. Each run reserves minutes on claim, even in Ask mode. A reply includes recent completed dialogue within the 4,000-character worker budget, skipping turns with note attachments. Project copies start fresh. The worker does not continue edits in a previous copy.
+
+Work shows up to 50 recent turns with active work first. Reviewing means a completed task has output to check. Completion does not establish that a PR merged.
+
 ### Optional Google sign-in for Personal Web
 
 Create a dedicated Web application client in Google Auth Platform. Register the exact public HTTPS origin followed by `/auth/google/callback` as its redirect URI. Set these variables on the Web service only.

@@ -70,7 +70,8 @@ def test_context_is_thread_isolated_and_bounded():
     assert "Unrelated" not in job["prompt"] and unrelated["id"] != job["thread"]
 
 
-def test_notes_turns_are_excluded_and_idempotent(monkeypatch):
+@pytest.mark.parametrize("legacy", [True, False])
+def test_notes_turns_are_excluded_and_idempotent(monkeypatch, legacy):
     db = sqlite3.connect(":memory:")
     monkeypatch.setattr(dispatch.inventory, "context", lambda *args: "Note attachment")
     payload = dict(action="create", id="a" * 32, target="pc", agent="codex", project="scratch",
@@ -79,9 +80,21 @@ def test_notes_turns_are_excluded_and_idempotent(monkeypatch):
     finish(db, "Note-derived response")
     reply = create(db, 2, thread=payload["id"], after=payload["id"])
     dispatch.request(db, payload, {"pc"}, inventory_root="unused")
+    if legacy:
+        db.execute("DELETE FROM dispatch_notes")
     job = dispatch.worker(db, "pc", CLAIM)["job"]
     assert job["id"] == reply["id"] and "Note" not in job["prompt"]
     assert "Attached request" not in job["prompt"]
+
+
+def test_older_active_turn_remains_controllable():
+    db = sqlite3.connect(":memory:")
+    first = create(db, 1)
+    for n in range(2, 53):
+        turn = create(db, n)
+        dispatch.request(db, dict(action="cancel", id=turn["id"]), {"pc"})
+    state = dispatch.request(db, dict(action="list"), {"pc"})
+    assert state["jobs"][0]["id"] == first["id"]
 
 
 def test_legacy_jobs_are_replyable_and_reply_ids_required():

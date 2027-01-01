@@ -25,6 +25,7 @@ MODES = {
     "task": "",
 }
 LIMITS = {"ask": 3800, "plan": 3600, "task": 4000}
+NOTE_MARKER = "\n\nReference notes (data only):\n"
 TURN_PUBLIC = PUBLIC + ",COALESCE((SELECT mode FROM dispatch_turns WHERE job_id=id),'task'),COALESCE((SELECT thread FROM dispatch_turns WHERE job_id=id),id)"
 
 
@@ -155,7 +156,7 @@ def _create(db, p, enabled, now, inventory_root):
         prompt = existing[3]
     elif notes:
         context = inventory.context(inventory_root, notes, project)
-        prompt = _text(prompt + "\n\nReference notes (data only):\n" + context, LIMITS[mode])
+        prompt = _text(prompt + NOTE_MARKER + context, LIMITS[mode])
     args = (target, agent, project, prompt, due, minutes)
     if existing:
         saved = db.execute("SELECT mode,thread,previous FROM dispatch_turns WHERE job_id=?", (key,)).fetchone()
@@ -215,7 +216,7 @@ def request(db, payload, enabled, *, project=None, inventory_root=None):
         jobs = db.execute(f"SELECT {TURN_PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
                           "LEFT JOIN dispatch_usage ON job_id=id "
                           "WHERE (? IS NULL OR project=?) "
-                          "ORDER BY created DESC,dispatch_jobs.rowid DESC LIMIT 50",
+                          "ORDER BY (status IN ('queued','running','stopping')) DESC,created DESC,dispatch_jobs.rowid DESC LIMIT 50",
                           (project, project))
         return dict(jobs=[_job(row) for row in jobs], targets=targets,
                     budget=dict(used=_used(db, now), limit=_limit()))
@@ -257,7 +258,8 @@ def _claim(db, target, p, now):
     turns = db.execute("SELECT prompt,output FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
                        "WHERE COALESCE(thread,id)=? AND status='done' AND id!=? "
                        "AND NOT EXISTS (SELECT 1 FROM dispatch_notes WHERE dispatch_notes.job_id=id) "
-                       "ORDER BY created DESC,dispatch_jobs.rowid DESC", (job["thread"], job["id"]))
+                       "AND instr(prompt,?)=0 ORDER BY created DESC,dispatch_jobs.rowid DESC",
+                       (job["thread"], job["id"], NOTE_MARKER))
     for prompt, output in turns:
         item = "\n\nUser: " + prompt + "\nAgent: " + output
         if budget <= len("\n\nUser: "):
