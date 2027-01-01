@@ -13,6 +13,8 @@ def test_office_isolation():
     csp = desk.office.CSP
     assert 'sandbox allow-scripts;' in csp
     assert 'allow-same-origin' not in csp
+    assert "script-src 'self'" not in csp
+    assert csp.endswith(", script-src 'unsafe-inline'")
     assert "connect-src 'none'" in csp
     assert "frame-src 'none'" in csp
     assert '<iframe title="Office preview" sandbox="allow-scripts">' in Path('web/office/index.html').read_text()

@@ -19,3 +19,6 @@
 !install_office.py
 !web/office/**
 web/office/office-engine.embed.js
+
+web/office/preview.html
+web/office/script-hashes.txt

@@ -12,3 +12,6 @@ node_modules/
 !.railway/railway.ts
 
 web/office/office-engine.embed.js
+
+web/office/preview.html
+web/office/script-hashes.txt

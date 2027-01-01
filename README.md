@@ -86,12 +86,13 @@ Run `python -m pip install -r requirements.txt pytest httpx`, `python -m pytest 
 
 MIT. See [LICENSE](LICENSE).
 
-Office preview is available from Library in Web and Local. It opens a separate,
+Office preview is available from Library in personal Web and personal Local. Company Local is excluded. It opens a separate,
 sandboxed tab for local DOCX, XLSX and PPTX files up to 25 MB. Files never upload;
 the preview cannot access the authenticated app or make network requests. Rendering
 fidelity depends on the document, and encrypted documents may not open.
 Docker installs the checksum-pinned @p10node/office-engine 0.24.0 bundle at build
-time. For Local, run `python install_office.py` once before opening the preview.
+time. For Local, run `python install_office.py` once, then restart Workspace before opening the preview.
+Rerun the installer after updating preview sources.
 An offline install accepts the verified package archive as its first argument.
 The bundle and its license notices are stored under `web/office/`; the large
 bundle is excluded from Git. No editing or document persistence is provided.

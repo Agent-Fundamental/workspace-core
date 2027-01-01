@@ -1,7 +1,9 @@
 """Install the pinned, checksum-verified preview bundle; no runtime network use."""
+import base64
 import hashlib
 import io
 from pathlib import Path
+import re
 import sys
 import tarfile
 import urllib.request
@@ -19,6 +21,17 @@ def install(data):
                              ('package/LICENSE', 'LICENSE'),
                              ('package/dist/THIRD_PARTY_LICENSES.txt', 'THIRD_PARTY_LICENSES.txt')]:
             (target / name).write_bytes(archive.extractfile(source).read())
+
+    page = (target / 'index.html').read_text()
+    page = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>\n?', '', page)
+    hashes = []
+    for name in ['office-engine.embed.js', 'app.js', 'shell.js']:
+        source = re.sub(r'</script', r'<\\/script', (target / name).read_text(), flags=re.I)
+        digest = base64.b64encode(hashlib.sha256(source.encode()).digest()).decode()
+        hashes.append("'sha256-" + digest + "'")
+        page = page.replace('<script src="/office/' + name + '"></script>', '<script>' + source + '</script>')
+    (target / 'preview.html').write_text(page)
+    (target / 'script-hashes.txt').write_text(' '.join(hashes))
 
 
 if __name__ == '__main__':
