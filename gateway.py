@@ -47,15 +47,12 @@ def valid(token, digest):
 def disk_library():
     root = desk.runner.DATA
     try:
-        names = {path.name.casefold() for path in root.iterdir()}
-        if names.intersection({"profile.md", "sources.md", "pending.md"}):
+        if any(p.exists() or p.is_symlink() for p in (root / name for name in ("profile.md", "sources.md", "pending.md"))):
             return True
         notes = root / "knowledge"
-        if "knowledge" not in names:
-            return False
-        if notes.is_symlink() or not notes.is_dir():
+        if notes.is_symlink():
             return True
-        return any(p.suffix.casefold() == ".md" or p.name == ".md" for p in notes.iterdir())
+        return notes.exists() and any(p.match("*.md") for p in notes.iterdir())
     except OSError:
         return True
 
