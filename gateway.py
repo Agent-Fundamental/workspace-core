@@ -42,7 +42,7 @@ def response(data, status=200):
 def office_response(asset, mime):
     headers = {**HEADERS, "Content-Security-Policy": desk.office.CSP,
                "Cross-Origin-Resource-Policy": "cross-origin"}
-    return FileResponse(desk.ROOT / "web" / asset, media_type=mime, headers=headers)
+    return FileResponse(desk.checked_file("web/" + asset), media_type=mime, headers=headers)
 
 
 def valid(token, digest):

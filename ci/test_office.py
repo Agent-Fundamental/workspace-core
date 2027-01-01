@@ -69,3 +69,19 @@ element('input').files = [{name:'safe.DOCX',size:26214400}];
 element('input').onchange();
 assert.equal(mounted,1);
 """], check=True)
+
+
+def test_office_file_and_company_boundaries(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    target = tmp_path / 'private.txt'
+    target.write_text('synthetic private bytes')
+    (tmp_path / 'notice.txt').symlink_to(target)
+    with pytest.raises(ValueError):
+        desk.checked_file('notice.txt', tmp_path)
+    monkeypatch.setattr(desk.runner, 'ORG', True)
+    handler = desk.Handler.__new__(desk.Handler)
+    handler.server = SimpleNamespace(server_address=('127.0.0.1', 12345))
+    handler.headers = {'Host': '127.0.0.1:12345'}
+    handler.path, handler.command = '/office', 'GET'
+    handler.reply = lambda status, body: status
+    assert handler.request_data() == 404
