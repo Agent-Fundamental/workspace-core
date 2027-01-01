@@ -43,6 +43,7 @@ const engine = {mount(node, options) {
   assert.equal(options.allowEdit, false);
   assert.equal(options.comments, false);
   assert.equal(options.fileMenu, false);
+  assert.equal(options.allowOpen, false);
   assert.equal(options.worker, false);
   return {destroy(){}};
 }};

@@ -37,7 +37,7 @@ picker.onchange = () => {
   setStatus('Đang mở...', 'Opening...');
   document.querySelector('main').replaceChildren(viewer);
   documentView = OfficeEngine.mount(viewer, {
-    src: file, name: file.name, style: {height:'100%'}, editable:false, allowEdit:false, allowSave:false, allowDownload:false, comments:false, fileMenu:false,
+    src: file, name: file.name, style: {height:'100%'}, editable:false, allowEdit:false, allowSave:false, allowDownload:false, comments:false, fileMenu:false, allowOpen:false,
     worker: false,
     onError() { setStatus('Không đọc được tệp này.', 'This file could not be opened.'); },
     onLoad() { setStatus(file.name); }
