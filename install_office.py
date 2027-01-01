@@ -18,8 +18,8 @@ def install(data):
         raise ValueError('Office preview checksum mismatch')
     target = Path(__file__).resolve().parent / 'web' / 'office'
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
-        for source, name in [('package/dist/office-engine.embed.js', 'office-engine.embed.js'),
-                             ('package/LICENSE', 'LICENSE'),
+        engine = archive.extractfile('package/dist/office-engine.embed.js').read().decode('utf-8')
+        for source, name in [('package/LICENSE', 'LICENSE'),
                              ('package/dist/THIRD_PARTY_LICENSES.txt', 'THIRD_PARTY_LICENSES.txt')]:
             (target / name).write_bytes(archive.extractfile(source).read())
 
@@ -27,7 +27,8 @@ def install(data):
     page = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>\n?', '', page)
     hashes = []
     for name in ['office-engine.embed.js', 'app.js', 'shell.js']:
-        source = re.sub(r'</script', r'<\\/script', (target / name).read_text(), flags=re.I)
+        source = engine if name == 'office-engine.embed.js' else (target / name).read_text()
+        source = re.sub(r'</script', r'<\\/script', source, flags=re.I)
         digest = base64.b64encode(hashlib.sha256(source.encode()).digest()).decode()
         hashes.append("'sha256-" + digest + "'")
         page = page.replace('<script src="/office/' + name + '"></script>', '<script>' + source + '</script>')

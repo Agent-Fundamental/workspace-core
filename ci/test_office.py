@@ -162,3 +162,4 @@ def test_concurrent_office_install(tmp_path, monkeypatch):
     page = (target / 'preview.html').read_text()
     assert 'script-src' in page and '<script src=' not in page
     assert not list(target.glob('preview-*.tmp'))
+    assert not (target / 'office-engine.embed.js').exists()
