@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import closing
 import hashlib
+import json
 import shutil
 import secrets
 import sqlite3
@@ -166,6 +167,7 @@ def test_paired_reload_retries_first_read():
         };
         const job = await propose({agent:'codex', prompt:'test', minutes:1});
         assert.equal(job.status, 'pending');
+        Object.assign(state, {persistent:true, remaining:null});
         let run, next = 1;
         let available = false;
         page.navigator.locks = {request(key, options, callback) {
@@ -185,6 +187,8 @@ def test_paired_reload_retries_first_read():
             jobs:[{id:slot, status:'queued'}], submitted:slot})};
         };
         await page.update();
+        assert.equal(form.hidden, false);
+        assert.doesNotMatch(el('status').textContent, /requests left/);
         await assert.rejects(run({agent:'codex', minutes:2, prompt:'one'}), /another tab/);
         available = true;
         const jobs = await Promise.all(['one', 'two'].map(prompt => run({agent:'codex', minutes:2, prompt})));
@@ -197,7 +201,7 @@ def test_paired_reload_retries_first_read():
           throw Error('network');
         };
         await assert.rejects(run(input), /network/);
-        page.fetch = async () => ({ok:true, json:async () => ({...state, remaining:0,
+        page.fetch = async () => ({ok:true, json:async () => ({...state,
           routes:{}, auto:{agent:'codex', minutes:5}, slot:4})});
         await page.update();
         assert.equal(form.hidden, false);
@@ -335,7 +339,7 @@ def test_pairing_and_owner_boundary(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
-def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
+def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
     now = 20000 * dispatch.DAY
     monkeypatch.setattr(dot.time, "time", lambda: now)
     monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "120")
@@ -383,7 +387,7 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
         job["slot"] = request(dict(action="read"))["slot"]
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         state = request(job)
-        assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
+        assert state["jobs"][0]["status"] == "queued" and state["remaining"] is None
         access = dot.Access(db)
         assert request(job) == state
         assert request(dict(job, action="confirm")) == state
@@ -397,14 +401,19 @@ def test_persistent_policy_scope_quota_and_replay(tmp_path, monkeypatch):
             request(dict(job, prompt="Changed"))
         for i in range(7):
             state = request(dict(job, prompt=str(i), slot=state["slot"]))
-        assert not state["remaining"] and db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 8
-        with pytest.raises(ValueError, match="Daily limit"):
-            request(dict(job, slot=state["slot"]))
-        now += dispatch.DAY
-        assert request(dict(job, slot=state["slot"]))["remaining"] == 7
+        legacy = json.loads(access.stored(db))
+        legacy.update(day=now // dispatch.DAY, used=8)
+        with db:
+            db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(legacy),))
+        access = dot.Access(db)
+        state = request(dict(job, slot=state["slot"]))
+        assert state["jobs"][-1]["id"] == state["submitted"]
         replay = request(job)
-        assert replay["remaining"] == 7 and replay["submitted"] == job["slot"]
+        assert replay["remaining"] is None and replay["submitted"] == job["slot"]
         assert len(replay["jobs"]) == 8 and all(j["id"] != job["slot"] for j in replay["jobs"])
+        monkeypatch.setenv("WORKSPACE_DAILY_MINUTES", "45")
+        with pytest.raises(ValueError, match="budget"):
+            request(dict(job, slot=state["slot"]))
         assert db.execute("SELECT count(*) FROM dispatch_jobs").fetchone()[0] == 9
         now = state["until"] - 1
         monkeypatch.setattr(dot.time, "time", lambda: now + int(db.in_transaction))
@@ -472,6 +481,11 @@ def test_persistent_manual_review_and_rotation(tmp_path, monkeypatch):
         access = dot.Access(db, "first")
         with pytest.raises(ValueError):
             access.request(db, tmp_path, {"pc"}, dict(action="approve", id=state["submitted"]))
+        for _ in range(9):
+            state = access.request(db, tmp_path, {"pc"}, proposal, token)
+            assert state["remaining"] is None and state["jobs"][-1]["status"] == "pending"
+            access.request(db, tmp_path, {"pc"}, dict(action="reject", id=state["submitted"]))
+        assert len(state["jobs"]) == 8
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         new = dot.Access(db, "second")
         assert not new.request(db, tmp_path, {"pc"}, dict(action="read"))
@@ -623,7 +637,7 @@ def test_activity_scope_and_proposal_limit(tmp_path, monkeypatch):
         dispatch.request(db, dict(action="create", id=key, project="other" if i else "scratch", prompt="Test",
                                   target="pc", agent="codex", minutes=1, due=0), {"pc"})
         dispatch.request(db, dict(action="cancel", id=key), {"pc"})
-    monkeypatch.setattr(dot, "MAX_PROPOSALS", 1)
+    monkeypatch.setattr(dot, "SHORT_PROPOSAL_LIMIT", 1)
     state = access.request(db, tmp_path, {"pc"}, dict(action="link", project="scratch", notes=[], proposals=True, **pairing))
     assert len(state["activity"]) == 1 and state["remaining"] == 1
     proposal = dict(action="propose", agent="codex", prompt="Test", minutes=1)

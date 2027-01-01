@@ -192,7 +192,7 @@ async function request(payload, signal, start, retry) {
       const latest = await send({action: 'read'}, signal);
       signal?.throwIfAborted();
       if (!policy || prefix !== pendingPrefix) throw Error('Pairing changed. Check Jobs.');
-      if (!latest.remaining || !latest.routes[payload.agent]) throw Error('Only retry an unconfirmed request.');
+      if (latest.remaining === 0 || !latest.routes[payload.agent]) throw Error('Only retry an unconfirmed request.');
       payload.slot = latest.slot;
       try { localStorage.setItem(key, payload.slot); } catch { pendingHere.set(key, payload.slot); }
     } else {
@@ -256,8 +256,7 @@ async function send(payload, signal, start, key) {
     byId('send-job').textContent = policy ? 'Run on PC' : 'Propose for owner approval';
     byId('status').textContent = data.project + ' · ' + data.budget.used + '/' + data.budget.limit +
       ' min · until ' + new Date(data.until * 1000).toLocaleString() +
-      (policy ? ' · PC / ' + policy.agent + ' · auto-approved up to ' + max + ' min per job' : '') +
-      (data.persistent && data.proposals ? ' · ' + data.remaining + '/8 requests left today (UTC)' : '');
+      (policy ? ' · PC / ' + policy.agent + ' · auto-approved up to ' + max + ' min per job' : '');
     byId('notes').textContent = data.context || 'No notes shared';
     byId('activity').textContent = JSON.stringify({routes: data.routes, activity: data.activity}, null, 2);
     byId('jobs').textContent = data.jobs.map(j =>
@@ -266,13 +265,13 @@ async function send(payload, signal, start, key) {
     const agent = form.elements.agent;
     const prior = agent.value;
     const routes = Object.keys(data.routes);
-    if (data.proposals && !data.remaining && !data.persistent) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
+    if (data.proposals && data.remaining === 0) byId('status').textContent += ' · Limit reached. Ask the owner to revoke access before pairing again.';
     await register(data.proposals);
     if (key) {
       signal?.throwIfAborted();
       forgetSlot(key, payload.slot);
     }
-    const unavailable = !data.remaining || !routes.length;
+    const unavailable = !data.proposals || data.remaining === 0 || !routes.length;
     confirmOnly = !!policy && unavailable && hasPending();
     if (confirmOnly && !routes.length) routes.push(policy.agent);
     agent.replaceChildren(...routes.map(id => new Option(id + (data.routes[id]?.online ? '' : ' (offline)'), id)));

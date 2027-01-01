@@ -54,8 +54,8 @@
     cap = field(fields, 'input', 'Phút mỗi việc', 'Minutes per job');
     Object.assign(cap, {type:'number', min:'1', max:'10', defaultValue:'5', required:true});
     duration.onchange = allow.onchange = renderControls;
-    label(node('small', pairing), 'Kết nối 30 ngày không chia sẻ ghi chú. Tối đa 8 yêu cầu mỗi ngày UTC.',
-      '30-day access excludes notes and allows up to 8 requests per UTC day.');
+    label(node('small', pairing), 'Kết nối 30 ngày không chia sẻ ghi chú. Các việc dùng chung số phút mỗi ngày.',
+      '30-day access excludes notes. Jobs share the daily minutes budget.');
     label(node('button', pairing, 'rq-submit'), 'Ghép đôi', 'Pair');
     pairing.onsubmit = event => {
       event.preventDefault();
@@ -64,7 +64,7 @@
       const names = notes.length ? window.inventoryUI.selectedTitles().join(', ') : t('Không có ghi chú', 'No notes');
       const auto = cap.disabled ? null : {agent:allow.value, minutes:Number(cap.value)};
       const scope = [project.value, names, duration.selectedOptions[0].textContent, allow.selectedOptions[0].textContent];
-      if (auto) scope.push(auto.minutes + ' min · 8 / ' + t('ngày UTC', 'UTC day'));
+      if (auto) scope.push(auto.minutes + t(' phút mỗi việc', ' min per job'));
       if (!project.value || !confirm(scope.join('\n'))) return;
       dotRequest({action:'link', code:code.value.toLowerCase(), project:project.value, notes,
         proposals:allow.value !== 'read', persistent, auto});
@@ -94,9 +94,8 @@
       access.hidden = !state.id;
       access.dataset.id = state.id || '';
       const policy = state.auto ? t('Tự duyệt', 'Auto-approve') + ' · PC / ' + agents[state.auto.agent] +
-        ' · ' + state.auto.minutes + ' min' : state.proposals ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only');
+        ' · ' + state.auto.minutes + t(' phút mỗi việc', ' min per job') : state.proposals ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only');
       dotStatus.textContent = state.id ? state.project + ' · ' + policy +
-        (state.persistent && state.proposals ? ' · ' + state.remaining + t('/8 lượt còn lại hôm nay (UTC)', '/8 left today (UTC)') : '') +
         ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleString() : '';
       const job = state.jobs?.find(j => j.status === 'pending');
       const route = state.routes?.[job?.agent];

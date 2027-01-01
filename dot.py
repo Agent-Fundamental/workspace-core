@@ -11,7 +11,8 @@ import time
 import dispatch
 import inventory
 
-MAX_PROPOSALS = 8
+SHORT_PROPOSAL_LIMIT = 8
+VISIBLE_JOBS = 8
 PAIR_LIFETIME = 30 * dispatch.DAY
 
 
@@ -174,15 +175,13 @@ class Access:
                 session = dict(digest=digest(self.signed(code)), id=secrets.token_hex(16), project=project, notes=notes,
                                persistent=persistent, until=timestamp + (PAIR_LIFETIME if persistent else 1800),
                                expires=now + 1800, proposals=data["proposals"], auto=auto, requests={},
-                               next=secrets.token_hex(16), day=timestamp // dispatch.DAY, used=0)
+                               next=secrets.token_hex(16))
             options = routes(snapshot, project)
             auto = session["auto"]
             if auto:
                 options = {k: v for k, v in options.items() if k == auto["agent"] and v["target"] == "pc"}
             requests = session["requests"]
-            if session["persistent"] and session["day"] != timestamp // dispatch.DAY:
-                session.update(day=timestamp // dispatch.DAY, used=0)
-            if session["persistent"]:
+            if session["persistent"] and not auto:
                 for record in requests.values():
                     if record["status"] == "pending" and timestamp >= record["created"] + 1800:
                         record["status"] = "expired"
@@ -225,9 +224,8 @@ class Access:
                     if agent not in options:
                         raise ValueError("Destination unavailable")
                     target = options[agent]["target"]
-                    if session["used"] >= MAX_PROPOSALS:
-                        raise ValueError("Daily limit reached" if session["persistent"] else
-                                         "Revoke access and pair again to request more jobs")
+                    if not session["persistent"] and len(requests) >= SHORT_PROPOSAL_LIMIT:
+                        raise ValueError("Revoke access and pair again to request more jobs")
                     if any(r["status"] == "pending" for r in requests.values()):
                         raise ValueError("Review the pending proposal first")
                     key = session["next"]
@@ -236,10 +234,9 @@ class Access:
                     if auto:
                         enqueue(db, requests[key], enabled, automatic=True)
                         requests[key] = dict(id=key, status="approved")
-                    elif len(requests) > MAX_PROPOSALS:
+                    elif session["persistent"] and len(requests) > VISIBLE_JOBS:
                         del requests[next(iter(requests))]
                     session["next"] = secrets.token_hex(16)
-                    session["used"] += 1
                     result_id = key
                 else:
                     result_id = existing["id"]
@@ -258,7 +255,7 @@ class Access:
             elif action == "link":
                 db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
             visible = []
-            for key in list(requests)[-MAX_PROPOSALS:]:
+            for key in list(requests)[-VISIBLE_JOBS:]:
                 record = requests[key]
                 if record["status"] == "approved":
                     visible.append(dispatch.lookup(db, record["id"]))
@@ -267,8 +264,9 @@ class Access:
             activity = [{k: j[k] for k in ("target", "agent", "status", "minutes", "tokens", "usd", "updated")}
                         for j in snapshot["jobs"] if j["project"] == project and j["id"] not in requests
                         and (not auto or (j["agent"] == auto["agent"] and j["target"] == "pc"))]
+            remaining = None if session["persistent"] else SHORT_PROPOSAL_LIMIT - len(requests)
             state = dict(project=project, context=context, routes=options, budget=snapshot["budget"], activity=activity,
-                         remaining=MAX_PROPOSALS - session["used"] if session["proposals"] else 0,
+                         remaining=remaining if session["proposals"] else 0,
                          proposals=session["proposals"], jobs=visible, until=session["until"],
                          persistent=session["persistent"], auto=auto)
             if result_id:
