@@ -50,7 +50,11 @@ def disk_library():
     if names.intersection({"profile.md", "sources.md", "pending.md"}):
         return True
     notes = root / "knowledge"
-    return "knowledge" in names and (notes.is_symlink() or any(p.name.endswith(".md") for p in notes.iterdir()))
+    if "knowledge" not in names:
+        return False
+    if notes.is_symlink() or not notes.is_dir():
+        return True
+    return any(p.name.endswith(".md") for p in notes.iterdir())
 
 
 def web_library(db, data):

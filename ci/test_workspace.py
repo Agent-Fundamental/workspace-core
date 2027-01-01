@@ -110,6 +110,10 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             (tmp_path / "knowledge").symlink_to(tmp_path / "missing")
             assert (await user.post("/api/library", json=sync)).status_code == 409
             (tmp_path / "knowledge").unlink()
+            (tmp_path / "knowledge").touch()
+            assert (await user.post("/api/library", json={})).is_success
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "knowledge").unlink()
             initial = (await user.post("/api/library", json=sync)).json()
             assert initial["revision"] == 1 and initial["profile"] == "# Owner\n" + "x" * 3992
             snapshot = (await user.post("/api/library", json={"action": "snapshot"})).json()
