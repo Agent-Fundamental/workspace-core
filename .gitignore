@@ -10,3 +10,5 @@ __pycache__/
 node_modules/
 .railway/*
 !.railway/railway.ts
+
+web/office/office-engine.embed.js

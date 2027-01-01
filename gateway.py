@@ -30,7 +30,7 @@ HEADERS = {
 }
 ASSETS = {**desk.ASSETS, "/login.js": ("login.js", "text/javascript"), "/login.css": ("login.css", "text/css")}
 ASSETS.update({"/dot": ("dot.html", "text/html"), "/dot.js": ("dot.js", "text/javascript")})
-PUBLIC = {"/login.css", "/login.js", "/dot", "/dot.js"}
+PUBLIC = set(desk.office.ASSETS) | {"/login.css", "/login.js", "/dot", "/dot.js"}
 ACTIONS = {"/api/library", "/api/draft", "/api/save", "/api/appearance", "/api/inventory", "/api/jobs"}
 BLOG = {"/api/blog", "/api/publish"}
 
@@ -155,7 +155,7 @@ def create():
                 text = text.replace('<html lang="vi">', '<html lang="vi" data-web>')
             if asset == "login.html" and google.client:
                 text = text.replace('id="google" hidden', 'id="google"')
-            return Response(text, media_type=mime, headers=HEADERS)
+            return Response(text, media_type=mime, headers={**HEADERS, "Content-Security-Policy": desk.office.CSP, "Cross-Origin-Resource-Policy": "cross-origin"} if path in desk.office.ASSETS else HEADERS)
         if req.method != "POST":
             return response({}, 404)
         if req.headers.getlist("content-type") != ["application/json"]:

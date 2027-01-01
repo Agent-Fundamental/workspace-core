@@ -1,0 +1,54 @@
+from pathlib import Path
+import pytest
+import desk
+import gateway
+import install_office
+
+
+def test_office_isolation():
+    assert set(desk.office.ASSETS) <= gateway.PUBLIC
+    assert all(desk.ASSETS[path] == value for path, value in desk.office.ASSETS.items())
+    csp = desk.office.CSP
+    assert 'sandbox allow-scripts;' in csp
+    assert 'allow-same-origin' not in csp
+    assert "connect-src 'none'" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert 'sandbox' not in gateway.HEADERS['Content-Security-Policy']
+    app = Path('web/office/app.js').read_text()
+    assert 'worker: false' in app
+    assert '25 * 1024 * 1024' in app
+    assert 'allowEdit:false' in app
+    with pytest.raises(ValueError, match='checksum'):
+        install_office.install(b'untrusted bundle')
+
+
+def test_picker_validation():
+    import shutil
+    import subprocess
+    if not shutil.which('node'):
+        pytest.skip('Requires Node.js')
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const elements = {};
+const element = selector => elements[selector] ||= {dataset:{}, files:[], textContent:'', click(){}};
+let mounted = 0;
+const engine = {mount(node, options) {
+  mounted++;
+  assert.equal(options.allowEdit, false);
+  assert.equal(options.fileMenu, false);
+  assert.equal(options.worker, false);
+  return {destroy(){}};
+}};
+const document = {querySelector:element, querySelectorAll:()=>[], documentElement:{},
+  createElement:()=>({})};
+element('main').replaceChildren = () => {};
+require('node:vm').runInNewContext(require('node:fs').readFileSync('web/office/app.js','utf8'),
+  {document, location:{hash:'#en'}, window:{OfficeEngine:engine}, OfficeEngine:engine});
+for (const file of [{name:'bad.html',size:1},{name:'big.docx',size:26214401},{name:'empty.xlsx',size:0}]) {
+  element('input').files = [file]; element('input').onchange();
+}
+assert.equal(mounted,0);
+element('input').files = [{name:'safe.DOCX',size:26214400}];
+element('input').onchange();
+assert.equal(mounted,1);
+"""], check=True)
