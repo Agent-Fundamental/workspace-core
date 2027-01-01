@@ -360,7 +360,7 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         state = request(link, None)
         assert state["until"] == now + 30 * dispatch.DAY
         unlock = dict(action="remove_limit", id=state["id"])
-        share = dict(action="set_brief", id=state["id"], revision=0, brief="Concise replies")
+        share = dict(action="set_brief", id=state["id"], revision=0, brief="x" * 1199 + "📝")
         with pytest.raises(PermissionError):
             request(share)
         for invalid in (dict(id="wrong"), dict(revision=True), dict(brief="x" * 1201),

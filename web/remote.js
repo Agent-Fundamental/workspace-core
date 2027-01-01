@@ -79,7 +79,7 @@
     label(node('summary', briefPanel), 'Hướng dẫn cho Dot', 'Dot brief');
     const editor = node('form', briefPanel, 'rq-panel');
     brief = field(editor, 'textarea', 'Hướng dẫn riêng cho kết nối này', 'Instructions for this pairing');
-    Object.assign(brief, {rows: 5, maxLength: 1200, required: true, autocomplete: 'off'});
+    Object.assign(brief, {rows: 5, required: true, autocomplete: 'off'});
     briefNotice = node('small', editor);
     briefNotice.setAttribute('role', 'status');
     briefNotice.hidden = true;
@@ -98,7 +98,11 @@
     }
     editor.onsubmit = event => {
       event.preventDefault();
-      if (brief.value.trim()) share(brief.value.trim());
+      const text = brief.value.trim();
+      if ([...text].length > 1200) {
+        alert(t('Tối đa 1.200 ký tự.', 'Use at most 1,200 characters.'));
+        brief.focus();
+      } else if (text) share(text);
     };
     unshare.onclick = () => share('');
     removeLimit = label(node('button', access, 'rq-link'), 'Bỏ giới hạn lượt', 'Remove request limit');
