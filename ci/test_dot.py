@@ -360,18 +360,23 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         state = request(link, None)
         assert state["until"] == now + 30 * dispatch.DAY
         unlock = dict(action="remove_limit", id=state["id"])
-        share = dict(action="set_brief", id=state["id"], revision=0, brief="x" * 1199 + "📝")
+        files = {"profile.md": "# Demo\nPrivate profile", "knowledge/example.md": "# Example\nTest note"}
+        access.library = lambda db, payload: {"revision": 3, "files": files}
+        share = dict(action="share_library", id=state["id"], revision=0, snapshot=3)
         with pytest.raises(PermissionError):
             request(share)
-        for invalid in (dict(id="wrong"), dict(revision=True), dict(brief="x" * 1201),
-                        dict(brief="Bearer " + "z" * 20), dict(notes=["private"])):
+        for invalid in (dict(id="wrong"), dict(revision=True), dict(snapshot=2),
+                        dict(snapshot=True), dict(notes=["private"])):
             with pytest.raises(ValueError):
                 request(dict(share, **invalid), None)
         shared = request(share, None)
-        assert shared["brief"] == share["brief"] and shared["slot"] == state["slot"]
+        assert shared["sharedFiles"] == sorted(files) and shared["slot"] == state["slot"]
         assert shared["remaining"] == state["remaining"] and shared["until"] == state["until"]
-        assert share["brief"] not in str(request(dict(action="read")))
-        assert request(dict(action="read_context"))["context"] == share["brief"]
+        assert "Private profile" not in str(request(dict(action="read")))
+        read = dict(action="read_context", file="profile.md")
+        assert request(read)["context"] == files["profile.md"]
+        for name in ("sources.md", "../profile.md", ""):
+            assert request(dict(read, file=name))["context"] == ""
         with pytest.raises(ValueError):
             request(share, None)
         row = db.execute("SELECT state FROM dot_pair").fetchone()[0]
@@ -385,7 +390,7 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         db.set_trace_callback(None)
         assert all(q.startswith("SELECT ") for q in queries)
         assert list(state["routes"]) == ["codex"] and not state["context"]
-        assert state["hasBrief"] and request(dict(action="read_context"))["context"] == share["brief"]
+        assert state["sharedFiles"] == sorted(files) and request(read)["context"] == files["profile.md"]
         job = dict(action="run", agent="codex", minutes=5, prompt="Test", slot=state["slot"])
         with pytest.raises(PermissionError):
             request(job, code["code"])
@@ -405,12 +410,12 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         state = request(job)
         assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
-        assert share["brief"] not in str(state) and state["jobs"][0]["prompt"] == "Test"
+        assert "Private profile" not in str(state) and state["jobs"][0]["prompt"] == "Test"
         access = dot.Access(db)
         assert request(job) == state
         assert request(dict(job, action="confirm")) == state
-        request(dict(share, revision=1, brief=""), None)
-        assert request(dict(action="read_context"))["context"] == ""
+        request(dict(share, revision=1, snapshot=0), None)
+        assert request(read)["context"] == "" and not request(read)["sharedFiles"]
         assert request(dict(job, action="confirm", prompt="Other")) == {"not_submitted": True}
         dispatch.worker(db, "pc", dict(action="claim", agents=[], projects=[]))
         assert request(job)["submitted"] == state["submitted"]

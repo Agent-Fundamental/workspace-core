@@ -50,7 +50,8 @@ class Replaced(PermissionError):
 
 
 class Access:
-    def __init__(self, db, binding=""):
+    def __init__(self, db, binding="", library=None):
+        self.library = library
         self.lock = threading.Lock()
         self.key = secrets.token_bytes(32)
         self.instance = secrets.token_hex(16)
@@ -147,7 +148,7 @@ class Access:
                 db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
                 self.active = None
                 return {}
-            elif action not in ("link", "read", "approve", "reject", "remove_limit", "set_brief"):
+            elif action not in ("link", "read", "approve", "reject", "remove_limit", "share_library"):
                 raise ValueError("Unsupported action")
             if not session and action == "read":
                 return {}
@@ -183,13 +184,20 @@ class Access:
                 if not session["persistent"] or not session["proposals"] or data["id"] != session["id"]:
                     raise ValueError("Check pairing and permissions")
                 session["uncapped"] = True
-            elif action == "set_brief":
-                dispatch._fields(data, {"action", "id", "revision", "brief"})
+            elif action == "share_library":
+                dispatch._fields(data, {"action", "id", "revision", "snapshot"})
+                revision, version = data["revision"], data["snapshot"]
                 if (not session["persistent"] or data["id"] != session["id"]
-                        or type(data["revision"]) is not int or data["revision"] != session.get("briefRev", 0)):
-                    raise ValueError("Check pairing and brief version")
-                session["brief"] = dispatch._text(data["brief"], 1200).strip()
-                session["briefRev"] = data["revision"] + 1
+                        or type(revision) is not int or revision != session.get("shareRev", 0)
+                        or type(version) is not int or version < 0):
+                    raise ValueError("Check pairing and sharing version")
+                files = {}
+                if version:
+                    current = self.library(db, {"action": "snapshot"})
+                    if current["revision"] != version or not current["files"]:
+                        raise ValueError("Review the current Library before sharing")
+                    files = current["files"]
+                session.update(shareRev=revision + 1, sharedFiles=files, sharedVersion=version)
             options = routes(snapshot, project)
             auto = session["auto"]
             if auto:
@@ -296,15 +304,18 @@ class Access:
                 state["slot"] = session["next"]
                 state["now"] = timestamp
             if session["persistent"]:
-                brief = session.get("brief", "")
+                files = session.get("sharedFiles", {})
+                state["sharedFiles"] = sorted(files)
                 if guest is None:
-                    state.update(brief=brief, briefRev=session.get("briefRev", 0))
-                else:
-                    state["hasBrief"] = bool(brief)
-                    if brief:
-                        state["briefRev"] = digest(session["id"] + str(session["briefRev"]))[:32]
+                    state.update(shareRev=session.get("shareRev", 0), sharedVersion=session.get("sharedVersion", 0))
+                elif files:
+                    state["shareTag"] = digest(session["id"] + str(session["shareRev"]))[:32]
                     if action == "read_context":
-                        state["context"] = brief
+                        dispatch._fields(data, {"action", "file"})
+                        name = data.get("file", "")
+                        if not isinstance(name, str):
+                            raise ValueError("Invalid file")
+                        state["context"] = files.get(name, "")
             if guest is None:
                 state["id"] = session["id"]
         if action == "link":
