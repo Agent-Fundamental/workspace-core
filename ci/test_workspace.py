@@ -98,6 +98,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             files = {"profile.md": "# Owner\nPrivate profile", "knowledge/code.md": "# Code\n\nPrivate rules\n"}
             sync = dict(action="sync", revision=0, files=files)
             for invalid in ({"sources.md": "# Sources\nPrivate"}, {"knowledge/../private.md": "# Data\nValue"},
+                            {"knowledge/sk-abcdefghijklmnop.md": "# Example\nText"},
                             {"profile.md": "# Owner\n" + keys["pc"]}, {"knowledge/code.md": "# Empty"}):
                 assert (await user.post("/api/library", json=dict(sync, files=files | invalid))).status_code == 400
             (tmp_path / "profile.md").touch()
@@ -111,6 +112,11 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             files["profile.md"] = "# Owner\nUpdated"
             assert (await user.post("/api/library", json=sync)).json()["revision"] == 2
             assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "pending.md").touch()
+            disk = (await user.post("/api/library", json={})).json()
+            assert disk["revision"] is None and not disk["profile"] and not disk["knowledge"]
+            assert (await user.post("/api/library", json=dict(sync, revision=2))).status_code == 409
+            (tmp_path / "pending.md").unlink()
             assert (await user.post("/api/inventory", json={"action": "list"})).json()["items"] == []
             draft = dict(id="b" * 32, rev=0, title="Title", summary="", slug="example", body="Example", kind="Note")
             assert (await user.post("/api/save", json=draft)).is_success

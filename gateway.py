@@ -47,6 +47,11 @@ def valid(token, digest):
 def web_library(db, data):
     result = desk.library(db)
     result["blog"] = bool(desk.delivery.REPO and os.environ.get("GH_TOKEN"))
+    if result["knowledge"] or any((desk.runner.DATA / f"{name}.md").exists()
+                                  for name in ("profile", "sources", "pending")):
+        if data:
+            raise desk.Conflict("This volume uses a file-based Library.")
+        return dict(result, revision=None, filenames=[])
     if data:
         if set(data) != {"action", "revision", "files"} or data["action"] != "sync":
             raise ValueError
@@ -56,13 +61,12 @@ def web_library(db, data):
         if "profile.md" not in files:
             raise ValueError
         for name, raw in files.items():
-            if name != "profile.md" and not re.fullmatch(r"knowledge/[a-z][a-z0-9-]{0,63}\.md", name):
+            dispatch._text(name, 80)
+            if name != "profile.md" and not re.fullmatch(r"knowledge/[a-z][a-z0-9-]{0,31}\.md", name):
                 raise ValueError
             note = desk.library_note(dispatch._text(raw, 64000))
             if not raw.startswith("# ") or not note["title"].strip() or not note["body"]:
                 raise ValueError
-        if (desk.runner.DATA / "profile.md").exists() or result["knowledge"]:
-            raise desk.Conflict("This volume uses a file-based Library.")
         db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT revision, files FROM library WHERE slot=1").fetchone()
     revision, saved = (row[0], json.loads(row[1])) if row else (0, {})

@@ -84,7 +84,7 @@ An owner can update Profile and Notes together on Web. Use the same signed-in se
 {"action":"sync","revision":0,"files":{"profile.md":"# Profile\nPreferences","knowledge/writing.md":"# Writing\nStyle"}}
 ```
 
-Send only reviewed personal Markdown with a heading and body. The first sync sets the names listed in `filenames`. Updates require the same names and the last confirmed revision. A 409 means stop and compare before retrying. Existing file-based Web libraries stay read-only. Reload the page to see the saved version. Sync leaves Inventory, drafts, Dot permissions and job context alone.
+Send only reviewed personal Markdown with a heading and body. The first sync sets the names listed in `filenames`. Updates require the same names and the last confirmed revision. A 409 means stop and compare before retrying. File-based Web libraries take precedence and stay read-only with a null revision. Reload the page to see the saved version. Sync leaves Inventory, drafts, Dot permissions and job context alone.
 
 ## Blog and verification
 
