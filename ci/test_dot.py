@@ -360,6 +360,20 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         state = request(link, None)
         assert state["until"] == now + 30 * dispatch.DAY
         unlock = dict(action="remove_limit", id=state["id"])
+        share = dict(action="set_brief", id=state["id"], revision=0, brief="Concise replies")
+        with pytest.raises(PermissionError):
+            request(share)
+        for invalid in (dict(id="wrong"), dict(revision=True), dict(brief="x" * 1201),
+                        dict(brief="Bearer " + "z" * 20), dict(notes=["private"])):
+            with pytest.raises(ValueError):
+                request(dict(share, **invalid), None)
+        shared = request(share, None)
+        assert shared["brief"] == share["brief"] and shared["slot"] == state["slot"]
+        assert shared["remaining"] == state["remaining"] and shared["until"] == state["until"]
+        assert share["brief"] not in str(request(dict(action="read")))
+        assert request(dict(action="read_context"))["context"] == share["brief"]
+        with pytest.raises(ValueError):
+            request(share, None)
         row = db.execute("SELECT state FROM dot_pair").fetchone()[0]
         assert token not in row and code["code"] not in row
         access = dot.Access(db)
@@ -371,6 +385,7 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         db.set_trace_callback(None)
         assert all(q.startswith("SELECT ") for q in queries)
         assert list(state["routes"]) == ["codex"] and not state["context"]
+        assert state["hasBrief"] and request(dict(action="read_context"))["context"] == share["brief"]
         job = dict(action="run", agent="codex", minutes=5, prompt="Test", slot=state["slot"])
         with pytest.raises(PermissionError):
             request(job, code["code"])
@@ -390,9 +405,12 @@ def test_persistent_policy_scope_budget_and_replay(tmp_path, monkeypatch):
         assert not db.execute("SELECT 1 FROM dispatch_jobs").fetchone()
         state = request(job)
         assert state["jobs"][0]["status"] == "queued" and state["remaining"] == 7
+        assert share["brief"] not in str(state) and state["jobs"][0]["prompt"] == "Test"
         access = dot.Access(db)
         assert request(job) == state
         assert request(dict(job, action="confirm")) == state
+        request(dict(share, revision=1, brief=""), None)
+        assert request(dict(action="read_context"))["context"] == ""
         assert request(dict(job, action="confirm", prompt="Other")) == {"not_submitted": True}
         dispatch.worker(db, "pc", dict(action="claim", agents=[], projects=[]))
         assert request(job)["submitted"] == state["submitted"]

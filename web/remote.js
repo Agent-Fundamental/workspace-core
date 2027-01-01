@@ -5,6 +5,7 @@
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   let duration, cap, removeLimit;
+  let briefPanel, brief, unshare;
   const cards = new Map();
   const noteProjects = new Set();
   const labels = [];
@@ -74,6 +75,29 @@
     access = node('div', dotPanel);
     access.hidden = true;
     review = node('div', access);
+    briefPanel = node('details', access);
+    label(node('summary', briefPanel), 'Hướng dẫn cho Dot', 'Dot brief');
+    const editor = node('form', briefPanel, 'rq-panel');
+    brief = field(editor, 'textarea', 'Hướng dẫn riêng cho kết nối này', 'Instructions for this pairing');
+    Object.assign(brief, {rows: 5, maxLength: 1200, required: true, autocomplete: 'off'});
+    label(node('small', editor), 'Dot đọc khi cần và có thể đưa nội dung vào việc gửi xuống PC. Thư viện vẫn riêng tư.',
+      'Dot can request this text and include it in PC jobs. Your Library stays private.');
+    const actions = node('div', editor);
+    label(node('button', actions, 'rq-submit'), 'Chia sẻ', 'Share brief');
+    unshare = label(node('button', actions, 'rq-stop'), 'Ngừng chia sẻ', 'Stop sharing');
+    unshare.type = 'button';
+    function share(text) {
+      const warning = text ? t('Chia sẻ với Dot?', 'Share with Dot?') :
+        t('Ngừng chia sẻ? Dot có thể đã lưu bản cũ.', 'Stop sharing? Dot may retain earlier copies.');
+      if (confirm([dotStatus.textContent, warning, text].join('\n\n'))) {
+        dotRequest({action:'set_brief', id:access.dataset.id, revision:Number(brief.dataset.revision), brief:text});
+      }
+    }
+    editor.onsubmit = event => {
+      event.preventDefault();
+      if (brief.value.trim()) share(brief.value.trim());
+    };
+    unshare.onclick = () => share('');
     removeLimit = label(node('button', access, 'rq-link'), 'Bỏ giới hạn lượt', 'Remove request limit');
     removeLimit.onclick = () => {
       const id = access.dataset.id;
@@ -102,11 +126,18 @@
       }
       pairing.hidden = !!state.id;
       access.hidden = !state.id;
+      briefPanel.hidden = !state.persistent;
+      if (access.dataset.id !== state.id || brief.dataset.revision !== String(state.briefRev)) {
+        brief.value = state.brief || '';
+        brief.dataset.revision = String(state.briefRev);
+        unshare.hidden = !state.brief;
+      }
       access.dataset.id = state.id || '';
       removeLimit.hidden = !(state.persistent && state.proposals && state.remaining != null);
       const policy = state.auto ? t('Tự duyệt', 'Auto-approve') + ' · PC / ' + agents[state.auto.agent] +
         ' · ' + state.auto.minutes + t(' phút mỗi việc', ' min per job') : state.proposals ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only');
       dotStatus.textContent = state.id ? state.project + ' · ' + policy +
+        (state.brief ? t(' · Đã chia sẻ hướng dẫn', ' · Brief shared') : '') +
         (removeLimit.hidden ? '' : ' · ' + state.remaining + t('/8 lượt còn lại hôm nay (UTC)', '/8 left today (UTC)')) +
         ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleString() : '';
       const job = state.jobs?.find(j => j.status === 'pending');

@@ -119,7 +119,7 @@ class Access:
             if guest is not None:
                 if data["action"] == "read" and self.pending(guest, now):
                     return {"code": guest[:48]}
-                if data["action"] not in ("read", "propose", "run", "confirm") or not self.matches(current, guest):
+                if data["action"] not in ("read", "read_context", "propose", "run", "confirm") or not self.matches(current, guest):
                     raise PermissionError
             result = self._request(db, root, enabled, data, guest, current is not None)
             if result is not None:
@@ -147,7 +147,7 @@ class Access:
                 db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
                 self.active = None
                 return {}
-            elif action not in ("link", "read", "approve", "reject", "remove_limit"):
+            elif action not in ("link", "read", "approve", "reject", "remove_limit", "set_brief"):
                 raise ValueError("Unsupported action")
             if not session and action == "read":
                 return {}
@@ -183,6 +183,13 @@ class Access:
                 if not session["persistent"] or not session["proposals"] or data["id"] != session["id"]:
                     raise ValueError("Check pairing and permissions")
                 session["uncapped"] = True
+            elif action == "set_brief":
+                dispatch._fields(data, {"action", "id", "revision", "brief"})
+                if (not session["persistent"] or data["id"] != session["id"]
+                        or type(data["revision"]) is not int or data["revision"] != session.get("briefRev", 0)):
+                    raise ValueError("Check pairing and brief version")
+                session["brief"] = dispatch._text(data["brief"], 1200).strip()
+                session["briefRev"] = data["revision"] + 1
             options = routes(snapshot, project)
             auto = session["auto"]
             if auto:
@@ -263,7 +270,7 @@ class Access:
                 else:
                     record["status"] = "rejected"
 
-            if action not in ("read", "confirm") and session["persistent"]:
+            if action not in ("read", "read_context", "confirm") and session["persistent"]:
                 db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
             elif action == "link":
                 db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
@@ -288,6 +295,15 @@ class Access:
                 state["grant"] = digest(session["id"])[:32]
                 state["slot"] = session["next"]
                 state["now"] = timestamp
+            if session["persistent"]:
+                brief = session.get("brief", "")
+                state["briefRev"] = session.get("briefRev", 0)
+                if guest is None:
+                    state["brief"] = brief
+                else:
+                    state["hasBrief"] = bool(brief)
+                    if action == "read_context":
+                        state["context"] = brief
             if guest is None:
                 state["id"] = session["id"]
         if action == "link":
