@@ -84,6 +84,18 @@ element('input').files = [{name:'renamed.xlsx',size:bytes.length,
   arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.length)}];
 await element('input').onchange();
 assert.equal(mounted,1);
+const comment = Buffer.alloc(40); comment.writeUInt32LE(0x06054b50,5);
+const commentedEnd = Buffer.from(end); commentedEnd.writeUInt16LE(comment.length,20);
+for (const [data, expected] of [
+  [Buffer.concat([bytes.subarray(0,-22),commentedEnd,comment]),2],
+  [(() => {const copy=Buffer.from(bytes);copy.writeUInt16LE(1,12);return copy})(),2],
+  [(() => {const copy=Buffer.from(bytes);copy.writeUInt16LE(45,10);return copy})(),2]
+]) {
+  element('input').files = [{name:'trial.docx',size:data.length,
+    arrayBuffer:async()=>data.buffer.slice(data.byteOffset,data.byteOffset+data.length)}];
+  await element('input').onchange();
+  assert.equal(mounted,expected);
+}
 })().catch(error => {console.error(error);process.exit(1)});
 """], check=True)
 
