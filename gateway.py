@@ -159,7 +159,7 @@ def create():
         db.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS library (slot INTEGER PRIMARY KEY, revision INTEGER, files TEXT)")
         dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
-        access = dot.Access(db, json.dumps([origin, keys], sort_keys=True))
+        access = dot.Access(db, json.dumps([origin, keys], sort_keys=True), library=web_library)
     sessions = {}
 
     def sign_in(result):
