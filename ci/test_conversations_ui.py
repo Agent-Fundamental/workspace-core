@@ -94,6 +94,11 @@ def test_conversation_ui_in_chrome(tmp_path):
         document.querySelector('.rq-new').click();
         prompt.value = '/break';
         form.requestSubmit();
+        check(window.sent.length === 2 && !prompt.validity.valid,'shortcut needs prior dialogue');
+        prompt.value = 'Plan a small reading app';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        form.querySelectorAll('.rq-modes button')[2].click();
+        form.requestSubmit();
         await wait();
         check(window.sent[2].mode === 'plan' && !window.sent[2].thread && !window.sent[2].after,'new plan command');
         window.fixture.jobs[0].status = 'done';
@@ -123,6 +128,10 @@ def test_conversation_ui_in_chrome(tmp_path):
         window.fixture.jobs.unshift({...window.fixture.jobs[0],id:'e'.repeat(32),created:3});
         window.remote.close(); window.remote.open();
         await wait();
+        window.confirm = () => false;
+        form.requestSubmit();
+        check(window.sent.length === 6,'do not silently reply to a new message');
+        window.confirm = () => true;
         form.requestSubmit();
         await wait();
         check(window.sent[6].id !== window.sent[5].id && window.sent[6].after === 'e'.repeat(32),'refresh after rejection');

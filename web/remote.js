@@ -8,7 +8,7 @@
   let duration, cap, removeLimit, settingsSummary;
   let conversations, threadView, threadTitle, routeSummary, routeDetails, modeInfo, askButton, taskButton, planButton;
   let sessionList, sessionSummary;
-  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute;
+  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute, draftAfter;
   const activeStates = ['queued', 'running', 'stopping'];
   const cards = new Map();
   const noteProjects = new Set();
@@ -225,7 +225,12 @@
     planButton = label(node('button', modes), 'Tách việc', 'Break into tasks');
     for (const [button, value] of [[askButton, 'ask'], [taskButton, 'task'], [planButton, 'plan']]) {
       button.type = 'button';
-      button.onclick = () => { mode = value; prompt.setCustomValidity(''); renderControls(); };
+      button.onclick = () => {
+        mode = value;
+        if (mode === 'plan') draftAfter ??= threadJobs().at(-1)?.id;
+        prompt.setCustomValidity('');
+        renderControls();
+      };
     }
     routeSummary = node('p', form, 'rq-route-summary');
     routeDetails = node('details', form, 'rq-settings rq-options');
@@ -261,6 +266,10 @@
     connection = node('p', root, 'rq-message');
     connection.setAttribute('role', 'status');
     form.onchange = () => renderSettings();
+    prompt.oninput = () => {
+      if (prompt.value.trim()) draftAfter ??= threadJobs().at(-1)?.id;
+      else draftAfter = undefined;
+    };
     form.oninput = () => {
       due.setCustomValidity('');
       prompt.setCustomValidity('');
@@ -338,7 +347,7 @@
     askButton.setAttribute('aria-pressed', String(mode === 'ask'));
     taskButton.setAttribute('aria-pressed', String(mode === 'task'));
     planButton.setAttribute('aria-pressed', String(mode === 'plan'));
-    prompt.required = !(mode === 'plan' && selectedThread);
+    prompt.required = !(mode === 'plan' && hasDialogue());
     prompt.placeholder = prompt.required ? t('Nhắn tin...', 'Message...') :
       t('Tách cuộc trò chuyện này thành việc', 'Break this conversation into tasks');
     modeInfo.textContent = t('Mỗi tin nhắn là một việc riêng, tính phút như thường. ', 'Each message is a fresh job using your minute budget. ') +
@@ -370,6 +379,10 @@
     return (snapshot?.jobs || []).filter(job => (job.thread || job.id) === id).reverse();
   }
 
+  function hasDialogue() {
+    return threadJobs().some(job => job.status === 'done' && !job.prompt.includes('\n\nReference notes (data only):\n'));
+  }
+
   function selectThread(id) {
     if (writing || (id && id === selectedThread)) return;
     if (prompt.value.trim() && !confirm(t('Bỏ tin nhắn chưa gửi?', 'Discard the unsent message?'))) return;
@@ -387,6 +400,7 @@
     prompt.setCustomValidity('');
     due.setCustomValidity('');
     retry = notice = null;
+    draftAfter = undefined;
     window.inventoryUI.reset();
     render();
     if (!matchMedia('(min-width: 701px)').matches) sessionList.open = false;
@@ -499,6 +513,7 @@
         button.onclick = () => {
           if (prompt.value.trim() && !confirm(t('Thay tin nhắn chưa gửi?', 'Replace the unsent message?'))) return;
           prompt.value = suggestion;
+          draftAfter = threadJobs().at(-1)?.id;
           prompt.setCustomValidity('');
           mode = 'task';
           renderControls();
@@ -527,7 +542,8 @@
   function create(event) {
     event.preventDefault();
     if (submit.disabled) return;
-    if (['/break', 'break ra task', 'break ra tasks', 'tách việc', 'chia thành task', 'tách thành task', 'break into tasks'].includes(prompt.value.trim().toLowerCase())) {
+    const shortcut = ['/break', 'break ra task', 'break ra tasks', 'tách việc', 'chia thành task', 'tách thành task', 'break into tasks'].includes(prompt.value.trim().toLowerCase());
+    if (shortcut) {
       mode = 'plan';
       renderControls();
     }
@@ -538,7 +554,8 @@
     }
     const message = prompt.value.trim() || (prompt.required ? '' : '/break');
     const limit = mode === 'plan' ? 3600 : mode === 'ask' ? 3800 : 4000;
-    if (!message) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
+    if (shortcut && !hasDialogue()) prompt.setCustomValidity(t('Hãy mô tả ý tưởng cần tách việc.', 'Describe the idea to break into tasks.'));
+    else if (!message) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
     else if (Array.from(message).length > limit) prompt.setCustomValidity(t('Tối đa ' + limit + ' ký tự.', 'Up to ' + limit + ' characters.'));
     if (!form.reportValidity()) return;
     const payload = {action: 'create', target: target.value, agent: agent.value, project: project.value,
@@ -550,6 +567,9 @@
     }
     const key = JSON.stringify({...payload, after: undefined});
     if (retry?.key !== key) {
+      if (draftAfter && draftAfter !== payload.after &&
+          !confirm(t('Hội thoại có tin mới. Gửi sau tin mới nhất?', 'This chat has new messages. Reply to the latest one?'))) return;
+      draftAfter = payload.after;
       const bytes = crypto.getRandomValues(new Uint8Array(16));
       retry = {key, payload, id: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')};
     }
@@ -598,6 +618,7 @@
         prompt.value = due.value = '';
         mode = 'ask';
         filter = 'working';
+        draftAfter = undefined;
         retry = null;
         notice = {message: ['Đã thêm tác vụ.', 'Job queued.']};
       } else {

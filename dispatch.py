@@ -271,10 +271,12 @@ def _claim(db, target, p, now):
                        "AND instr(prompt,?)=0 ORDER BY dispatch_jobs.rowid DESC",
                        (job["thread"], job["id"], NOTE_MARKER))
     for prompt, output in turns:
-        item = "\n\nUser: " + prompt + "\nAgent: " + output
-        if budget <= len("\n\nUser: "):
+        available = budget - len("\n\nUser: \nAgent: ")
+        if available < 2:
             break
-        history.insert(0, item[:budget])
+        question = prompt[:max(available // 2, available - len(output))]
+        item = "\n\nUser: " + question + "\nAgent: " + output[:available - len(question)]
+        history.insert(0, item)
         budget -= len(item)
     if history:
         current += heading + "".join(history)

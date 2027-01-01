@@ -70,6 +70,15 @@ def test_context_is_thread_isolated_and_bounded():
     assert "Unrelated" not in job["prompt"] and unrelated["id"] != job["thread"]
 
 
+def test_long_prompt_leaves_space_for_the_answer():
+    db = sqlite3.connect(":memory:")
+    first = create(db, 1, prompt="x" * 4000)
+    finish(db, "Short reply")
+    create(db, 2, mode="ask", thread=first["id"], after=first["id"])
+    prompt = dispatch.worker(db, "pc", CLAIM)["job"]["prompt"]
+    assert len(prompt) <= 4000 and "Short reply" in prompt
+
+
 @pytest.mark.parametrize("legacy", [True, False])
 def test_notes_turns_are_excluded_and_idempotent(monkeypatch, legacy):
     db = sqlite3.connect(":memory:")
