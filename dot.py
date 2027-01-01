@@ -297,11 +297,12 @@ class Access:
                 state["now"] = timestamp
             if session["persistent"]:
                 brief = session.get("brief", "")
-                state["briefRev"] = session.get("briefRev", 0)
                 if guest is None:
-                    state["brief"] = brief
+                    state.update(brief=brief, briefRev=session.get("briefRev", 0))
                 else:
                     state["hasBrief"] = bool(brief)
+                    if brief:
+                        state["briefRev"] = digest(session["id"] + str(session["briefRev"]))[:32]
                     if action == "read_context":
                         state["context"] = brief
             if guest is None:

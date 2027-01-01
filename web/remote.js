@@ -5,7 +5,7 @@
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   let duration, cap, removeLimit;
-  let briefPanel, brief, unshare;
+  let briefPanel, brief, unshare, briefNotice;
   const cards = new Map();
   const noteProjects = new Set();
   const labels = [];
@@ -80,6 +80,9 @@
     const editor = node('form', briefPanel, 'rq-panel');
     brief = field(editor, 'textarea', 'Hướng dẫn riêng cho kết nối này', 'Instructions for this pairing');
     Object.assign(brief, {rows: 5, maxLength: 1200, required: true, autocomplete: 'off'});
+    briefNotice = node('small', editor);
+    briefNotice.setAttribute('role', 'status');
+    briefNotice.hidden = true;
     label(node('small', editor), 'Dot đọc khi cần và có thể đưa nội dung vào việc gửi xuống PC. Thư viện vẫn riêng tư.',
       'Dot can request this text and include it in PC jobs. Your Library stays private.');
     const actions = node('div', editor);
@@ -89,7 +92,7 @@
     function share(text) {
       const warning = text ? t('Chia sẻ với Dot?', 'Share with Dot?') :
         t('Ngừng chia sẻ? Dot có thể đã lưu bản cũ.', 'Stop sharing? Dot may retain earlier copies.');
-      if (confirm([dotStatus.textContent, warning, text].join('\n\n'))) {
+      if (!dotBusy && confirm([dotStatus.textContent, briefNotice.textContent, warning, text].filter(Boolean).join('\n\n'))) {
         dotRequest({action:'set_brief', id:access.dataset.id, revision:Number(brief.dataset.revision), brief:text});
       }
     }
@@ -115,6 +118,7 @@
     if (dotBusy && payload.action !== 'revoke') return;
     const check = ++dotGeneration;
     dotBusy = payload.action !== 'read';
+    briefPanel.inert = dotBusy;
     try {
       const state = await api('/api/dot', payload);
       if (check !== dotGeneration) return;
@@ -128,7 +132,13 @@
       access.hidden = !state.id;
       briefPanel.hidden = !state.persistent;
       if (access.dataset.id !== state.id || brief.dataset.revision !== String(state.briefRev)) {
-        brief.value = state.brief || '';
+        const keep = state.id && access.dataset.id === state.id && payload.action !== 'set_brief'
+          && brief.value !== brief.defaultValue && brief.value !== state.brief;
+        briefNotice.hidden = !keep;
+        briefNotice.textContent = keep ? t('Bản chia sẻ đã đổi. Chia sẻ lại sẽ thay bản mới bằng nội dung đang soạn.',
+          'The shared brief changed. Sharing this draft will replace the newer version.') : '';
+        if (!keep) brief.value = state.brief || '';
+        brief.defaultValue = state.brief || '';
         brief.dataset.revision = String(state.briefRev);
         unshare.hidden = !state.brief;
       }
@@ -164,7 +174,7 @@
     } catch (error) {
       if (check === dotGeneration) dotStatus.textContent = error.message;
     } finally {
-      if (check === dotGeneration) dotBusy = false;
+      if (check === dotGeneration) briefPanel.inert = dotBusy = false;
     }
   }
 
