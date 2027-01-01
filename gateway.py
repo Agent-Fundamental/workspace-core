@@ -46,8 +46,11 @@ def valid(token, digest):
 
 def disk_library():
     root = desk.runner.DATA
-    return any((root / name).exists() or (root / name).is_symlink()
-               for name in ("profile.md", "sources.md", "pending.md")) or any((root / "knowledge").glob("*.md"))
+    names = {path.name for path in root.iterdir()}
+    if names.intersection({"profile.md", "sources.md", "pending.md"}):
+        return True
+    notes = root / "knowledge"
+    return "knowledge" in names and (notes.is_symlink() or any(p.name.endswith(".md") for p in notes.iterdir()))
 
 
 def web_library(db, data):
@@ -57,6 +60,8 @@ def web_library(db, data):
         raise desk.Conflict("This Library is file-based. Use the normal Library view and update files on disk.")
     result = desk.library(db)
     result["blog"] = bool(desk.delivery.REPO and os.environ.get("GH_TOKEN"))
+    if not disk and (result["profile"] or result["sources"] or result["pending"] or result["knowledge"] or disk_library()):
+        raise desk.Conflict("Library changed on disk. Reload and try again.")
     if disk:
         return dict(result, revision=None, filenames=[])
     if data and not snapshot:
