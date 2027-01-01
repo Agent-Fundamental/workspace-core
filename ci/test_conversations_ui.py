@@ -50,7 +50,12 @@ def test_conversation_ui_in_chrome(tmp_path):
     html = html.replace("</body>", """<script>
       addEventListener('load', async () => {
         const wait = () => new Promise(resolve => setTimeout(resolve,100));
-        const check = (value, message) => { if (!value) throw Error(message); };
+        const check = (value, message) => {
+          if (!value) {
+            document.title = message;
+            throw Error(message);
+          }
+        };
         await wait();
         const form = document.querySelector('.rq-composer');
         const prompt = form.querySelector('textarea');
@@ -157,4 +162,5 @@ def test_conversation_ui_in_chrome(tmp_path):
     result = subprocess.run([chrome, "--headless", "--disable-background-networking",
                              f"--user-data-dir={tmp_path / 'chrome'}", "--virtual-time-budget=3000",
                              "--dump-dom", page.as_uri()], capture_output=True, timeout=30, check=True)
-    assert b"<title>conversation passed</title>" in result.stdout
+    title = result.stdout.partition(b"<title>")[2].partition(b"</title>")[0]
+    assert title == b"conversation passed"

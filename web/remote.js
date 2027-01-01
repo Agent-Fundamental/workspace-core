@@ -404,10 +404,8 @@
     window.inventoryUI.reset();
     render();
     if (!matchMedia('(min-width: 701px)').matches) sessionList.open = false;
-    requestAnimationFrame(() => {
-      if (selectedThread) list.lastElementChild?.scrollIntoView({block: 'end'});
-      prompt.focus({preventScroll: true});
-    });
+    if (selectedThread) list.lastElementChild?.scrollIntoView({block: 'end'});
+    prompt.focus({preventScroll: true});
   }
 
   function renderConversations() {
