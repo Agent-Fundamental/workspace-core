@@ -58,6 +58,8 @@ Fetch runs inside the job time limit. For private projects, use a noninteractive
 
 Updating a project does not upgrade the worker program. To upgrade an already configured WSL worker, stop it while idle and run `python3 setup_pc.py --startup on && python3 worker.py pc` from the new worker checkout.
 
+PC Codex jobs use the installed [worker instructions](pc-worker.md) in place of the interactive CLI instructions. Keep this file beside `runner.py`. The worker passes its settings directly, including medium reasoning, disabled hooks, apps, plugins and delegation, and compaction at 150,000 tokens. It keeps the project guidance, restricted filesystem and network policy. The PC model comes from `pc.json` or the CLI default. No personal profile copy is required. The local desk retains its own profile selection.
+
 For a dedicated CC Hub VM, sign in to Claude there and run `sh install.sh hub-start` inside a terminal or tmux session. Enter only the HTTPS origin and the separate Hub worker key when prompted. Leave it running. Verify the Hub target shows Claude online and try a scratch job. VM mode is text only. Do not run the API bridge at the same time.
 
 Update Web and workers independently. New workers report input, output and cache details on completion when supported by both ends. Cached tokens are part of input. Older jobs retain their original totals. CLI usage is not a billing estimate.

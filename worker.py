@@ -244,7 +244,7 @@ def execute(config, job, beat, result, deadline):
         data = "[WORKER] Text only. No tools or delegation.\n" + job["prompt"]
     else:
         runner.MODELS = {agent: model}
-        argv, data = runner.command(dict(agent=agent, events=[dict(text=job["prompt"])]))
+        argv, data = runner.command(dict(agent=agent, events=[dict(text=job["prompt"])]), pc=True)
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "USER", "TERM") if k in os.environ}
     if beat() or time.monotonic() >= deadline:
         return "cancelled"

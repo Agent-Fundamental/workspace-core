@@ -218,7 +218,7 @@ def test_pc_refresh_before_each_job(tmp_path, monkeypatch, managed):
         config["branches"]["workspace"] = "feat/workspace-core"
     monkeypatch.setattr(worker.runner, "MODELS", {})
     read_version = """printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\\n' "$(cat version.md)" """
-    monkeypatch.setattr(worker.runner, "command", lambda job: (["sh", "-c", read_version], ""))
+    monkeypatch.setattr(worker.runner, "command", lambda job, *, pc: (["sh", "-c", read_version], ""))
     snapshot = worker.runner.snapshot
     def concurrent_fetch(*args, **kwargs):
         if not managed:
@@ -318,7 +318,7 @@ def test_pc_worker(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("PATH", str(tmp_path))
     executable = tmp_path / "codex"
-    executable.write_text("#!/bin/sh\nprintf '%s\\n' " +
+    executable.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/args\"\nread -r line; printf '%s' \"$line\" > \"$HOME/first\"\nprintf '%s\\n' " +
                           """'{"type":"item.completed","item":{"type":"agent_message","text":"Ready KEY test"}}' """.replace("KEY", "x"*43) +
                           """'{"type":"turn.completed","usage":{"input_tokens":70,"cached_input_tokens":50,"output_tokens":5}}'\n""")
     executable.chmod(0o700)
@@ -343,9 +343,22 @@ def test_pc_worker(tmp_path, monkeypatch):
         command = worker.runner.command(params)[0]
         assert "-p" not in command and "features.apps=false" in command
         assert "model_auto_compact_token_limit=150000" in command
+        pc = (tmp_path / "args").read_text().splitlines()
+        assert (tmp_path / "first").read_text().startswith("[WORKER]")
+        assert {"--ignore-user-config", "--ephemeral", 'model_reasoning_effort="medium"',
+                "features.hooks=false", "features.apps=false", "features.plugins=false", "agents.enabled=false",
+                "features.multi_agent=false", "features.skip_host_skill_discovery=true", "features.skill_search=false",
+                "model_auto_compact_token_limit=150000", 'default_permissions="desk"', worker.runner.codex_permissions()} <= set(pc)
+        instructions, = [arg for arg in pc if arg.startswith("model_instructions_file=")]
+        assert Path(json.loads(instructions.split("=", 1)[1])).samefile(Path(worker.__file__).with_name("pc-worker.md"))
+        assert instructions not in command and "-m" not in pc and "-p" not in pc
         (tmp_path / ".codex").mkdir()
         (tmp_path / ".codex/worker.config.toml").touch()
         assert "-p" in worker.runner.command(params)[0]
+        assert worker.runner.command(params, pc=True)[0] == ["codex", *pc]
+        worker.runner.MODELS["codex"] = "test-model"
+        custom = worker.runner.command(params, pc=True)[0]
+        assert custom[custom.index("-m") + 1] == "test-model"
 
 
 def test_invalid_worker_output(monkeypatch):
