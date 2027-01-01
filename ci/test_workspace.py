@@ -103,6 +103,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
                             {"profile.md": "# Owner\n" + keys["pc"]}, {"knowledge/code.md": "# Empty"}):
                 assert (await user.post("/api/library", json=dict(sync, files=files | invalid))).status_code == 400
             (tmp_path / "profile.md").touch()
+            assert (await user.post("/api/library", json={"action": "snapshot"})).status_code == 409
             assert (await user.post("/api/library", json=sync)).status_code == 409
             (tmp_path / "profile.md").unlink()
             initial = (await user.post("/api/library", json=sync)).json()

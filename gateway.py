@@ -50,10 +50,8 @@ def web_library(db, data):
     result["blog"] = bool(desk.delivery.REPO and os.environ.get("GH_TOKEN"))
     if result["knowledge"] or any((desk.runner.DATA / f"{name}.md").exists()
                                   for name in ("profile", "sources", "pending")):
-        if snapshot:
-            return {"revision": None, "files": {}}
         if data:
-            raise desk.Conflict("This volume uses a file-based Library.")
+            raise desk.Conflict("This Library is file-based. Use the normal Library view and update files on disk.")
         return dict(result, revision=None, filenames=[])
     if data and not snapshot:
         if set(data) != {"action", "revision", "files"} or data["action"] != "sync":
