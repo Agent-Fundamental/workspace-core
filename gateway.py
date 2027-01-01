@@ -44,6 +44,42 @@ def valid(token, digest):
                 and secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), digest))
 
 
+def web_library(db, data):
+    result = desk.library(db)
+    result["blog"] = bool(desk.delivery.REPO and os.environ.get("GH_TOKEN"))
+    if data:
+        if set(data) != {"action", "revision", "files"} or data["action"] != "sync":
+            raise ValueError
+        files = data["files"]
+        if type(data["revision"]) is not int or not isinstance(files, dict) or not 2 <= len(files) <= 32:
+            raise ValueError
+        if "profile.md" not in files:
+            raise ValueError
+        for name, raw in files.items():
+            if name != "profile.md" and not re.fullmatch(r"knowledge/[a-z][a-z0-9-]{0,63}\.md", name):
+                raise ValueError
+            note = desk.library_note(dispatch._text(raw, 64000))
+            if not raw.startswith("# ") or not note["title"].strip() or not note["body"]:
+                raise ValueError
+        if result["profile"] or result["knowledge"]:
+            raise desk.Conflict("This volume uses a file-based Library.")
+        db.execute("BEGIN IMMEDIATE")
+    row = db.execute("SELECT revision, files FROM library WHERE slot=1").fetchone()
+    revision, saved = (row[0], json.loads(row[1])) if row else (0, {})
+    if data:
+        if data["revision"] != revision or (saved and saved.keys() != files.keys()):
+            raise desk.Conflict("Library changed. Review the current files before syncing.")
+        if saved != files:
+            revision += 1
+            db.execute("INSERT OR REPLACE INTO library VALUES (1, ?, ?)", (revision, json.dumps(files)))
+            saved = files
+        db.commit()
+    if saved:
+        result["profile"] = saved["profile.md"]
+        result["knowledge"] = [desk.library_note(saved[name]) for name in sorted(saved) if name != "profile.md"]
+    return dict(result, revision=revision)
+
+
 def run(path, data, enabled):
     with closing(desk.connect()) as db:
         if path == "/worker":
@@ -51,7 +87,7 @@ def run(path, data, enabled):
         if path == "/api/jobs":
             return dispatch.request(db, data, enabled, inventory_root=desk.LOCAL / "inventory")
         if path == "/api/library":
-            return dict(desk.library(db), blog=bool(desk.delivery.REPO and os.environ.get("GH_TOKEN")))
+            return web_library(db, data)
         if path == "/api/inventory":
             targets = dispatch.request(db, {"action": "list"}, enabled)["targets"]
             projects = {p for target in enabled for p in targets[target]["projects"]} | {"scratch"}
@@ -92,6 +128,7 @@ def create():
         raise ValueError("Use a private data volume without symlinks.")
     with closing(desk.connect()) as db:
         db.execute("CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS library (slot INTEGER PRIMARY KEY, revision INTEGER, files TEXT)")
         dispatch.request(db, {"action": "list"}, set(keys) - {"owner"})
         access = dot.Access(db, json.dumps([origin, keys], sort_keys=True))
     sessions = {}

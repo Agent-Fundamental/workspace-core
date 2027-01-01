@@ -76,6 +76,16 @@ For a dedicated CC Hub VM, sign in to Claude there and run `sh install.sh hub-st
 
 Update Web and workers independently. New workers report input, output and cache details on completion when supported by both ends. Cached tokens are part of input. Older jobs retain their original totals. CLI usage is not a billing estimate.
 
+## Personal Library
+
+An owner can update Profile and Notes together on Web. Use the same signed-in session and headers as the Web app. POST `{}` to `/api/library` to read the current `revision`. Review the files locally and submit the full selection to the same endpoint.
+
+```json
+{"action":"sync","revision":0,"files":{"profile.md":"# Profile\nPreferences","knowledge/writing.md":"# Writing\nStyle"}}
+```
+
+Send only reviewed personal Markdown with a heading and body. The first sync sets the filenames. Updates require the same names and the last confirmed revision. A 409 means stop and compare before retrying. Existing file-based Web libraries stay read-only. Reload the page to see the saved version. Sync leaves Inventory, drafts, Dot permissions and job context alone.
+
 ## Blog and verification
 
 From Inventory, import a personal Markdown file (UTF-8, up to 64 KB). Review and trim it locally before submitting up to 2,000 characters. A profile.md, fleet.md or SKILL.md preselects the corresponding category. Review the scope and approve separately. A finished job can also propose a note. Use Start draft on a current approved item to copy it into a personal draft, or download Markdown. No folder sync or automatic publishing. Keep company material and credentials out of Web.

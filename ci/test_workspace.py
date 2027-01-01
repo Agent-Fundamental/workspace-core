@@ -90,7 +90,27 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             if restart:
                 result = await user.post("/api/draft", json={"id": "b" * 32})
                 assert result.json()["draft"]["body"] == "Example"
+                library = (await user.post("/api/library", json={})).json()
+                assert library["revision"] == 2 and library["profile"] == "# Owner\nUpdated"
+                assert library["knowledge"] == [{"title": "Code", "body": "Private rules"}]
                 return
+            files = {"profile.md": "# Owner\nPrivate profile", "knowledge/code.md": "# Code\n\nPrivate rules\n"}
+            sync = dict(action="sync", revision=0, files=files)
+            for invalid in ({"sources.md": "# Sources\nPrivate"}, {"knowledge/../private.md": "# Data\nValue"},
+                            {"profile.md": "# Owner\n" + keys["pc"]}, {"knowledge/code.md": "# Empty"}):
+                assert (await user.post("/api/library", json=dict(sync, files=files | invalid))).status_code == 400
+            (tmp_path / "profile.md").write_text("On disk")
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "profile.md").unlink()
+            assert (await user.post("/api/library", json=sync)).json()["revision"] == 1
+            sync["revision"] = 1
+            assert (await user.post("/api/library", json=sync)).json()["revision"] == 1
+            renamed = {"profile.md": files["profile.md"], "knowledge/new.md": "# New\nOther"}
+            assert (await user.post("/api/library", json=dict(sync, files=renamed))).status_code == 409
+            files["profile.md"] = "# Owner\nUpdated"
+            assert (await user.post("/api/library", json=sync)).json()["revision"] == 2
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            assert (await user.post("/api/inventory", json={"action": "list"})).json()["items"] == []
             draft = dict(id="b" * 32, rev=0, title="Title", summary="", slug="example", body="Example", kind="Note")
             assert (await user.post("/api/save", json=draft)).is_success
             assert (await user.post("/api/save", json=draft)).status_code == 409
@@ -118,6 +138,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
                 reply = await pc.post("/worker", json=CLAIM, headers={"authorization": "Bearer " + keys[role]})
                 assert reply.status_code == code
             assert "Test note" in reply.json()["job"]["prompt"]
+            assert "Private rules" not in reply.text and "Updated" not in reply.text
 
     previous = os.umask(0o077)
     try:
