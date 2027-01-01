@@ -46,15 +46,18 @@ def valid(token, digest):
 
 def disk_library():
     root = desk.runner.DATA
-    names = {path.name for path in root.iterdir()}
-    if names.intersection({"profile.md", "sources.md", "pending.md"}):
+    try:
+        names = {path.name.casefold() for path in root.iterdir()}
+        if names.intersection({"profile.md", "sources.md", "pending.md"}):
+            return True
+        notes = root / "knowledge"
+        if "knowledge" not in names:
+            return False
+        if notes.is_symlink() or not notes.is_dir():
+            return True
+        return any(p.suffix.casefold() == ".md" or p.name == ".md" for p in notes.iterdir())
+    except OSError:
         return True
-    notes = root / "knowledge"
-    if "knowledge" not in names:
-        return False
-    if notes.is_symlink() or not notes.is_dir():
-        return True
-    return any(p.name.endswith(".md") for p in notes.iterdir())
 
 
 def web_library(db, data):

@@ -107,6 +107,10 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             (tmp_path / "profile.md").write_bytes(b"\xff")
             assert (await user.post("/api/library", json=sync)).status_code == 409
             (tmp_path / "profile.md").unlink()
+            (tmp_path / "Profile.md").touch()
+            assert (await user.post("/api/library", json={})).is_success
+            assert (await user.post("/api/library", json=sync)).status_code == 409
+            (tmp_path / "Profile.md").unlink()
             (tmp_path / "knowledge").symlink_to(tmp_path / "missing")
             assert (await user.post("/api/library", json=sync)).status_code == 409
             (tmp_path / "knowledge").unlink()
