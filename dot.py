@@ -50,7 +50,8 @@ class Replaced(PermissionError):
 
 
 class Access:
-    def __init__(self, db, binding=""):
+    def __init__(self, db, binding="", library=None):
+        self.library = library
         self.lock = threading.Lock()
         self.key = secrets.token_bytes(32)
         self.instance = secrets.token_hex(16)
@@ -119,7 +120,7 @@ class Access:
             if guest is not None:
                 if data["action"] == "read" and self.pending(guest, now):
                     return {"code": guest[:48]}
-                if data["action"] not in ("read", "propose", "run", "confirm") or not self.matches(current, guest):
+                if data["action"] not in ("read", "read_context", "propose", "run", "confirm") or not self.matches(current, guest):
                     raise PermissionError
             result = self._request(db, root, enabled, data, guest, current is not None)
             if result is not None:
@@ -147,7 +148,7 @@ class Access:
                 db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
                 self.active = None
                 return {}
-            elif action not in ("link", "read", "approve", "reject", "remove_limit"):
+            elif action not in ("link", "read", "approve", "reject", "remove_limit", "share_library"):
                 raise ValueError("Unsupported action")
             if not session and action == "read":
                 return {}
@@ -183,6 +184,20 @@ class Access:
                 if not session["persistent"] or not session["proposals"] or data["id"] != session["id"]:
                     raise ValueError("Check pairing and permissions")
                 session["uncapped"] = True
+            elif action == "share_library":
+                dispatch._fields(data, {"action", "id", "revision", "snapshot"})
+                revision, version = data["revision"], data["snapshot"]
+                if (not session["persistent"] or data["id"] != session["id"]
+                        or type(revision) is not int or revision != session.get("shareRev", 0)
+                        or type(version) is not int or version < 0):
+                    raise ValueError("Check pairing and sharing version")
+                files = {}
+                if version:
+                    current = self.library(db, {"action": "snapshot"})
+                    if current["revision"] != version or not current["files"]:
+                        raise ValueError("Review the current Library before sharing")
+                    files = current["files"]
+                session.update(shareRev=revision + 1, sharedFiles=files, sharedVersion=version)
             options = routes(snapshot, project)
             auto = session["auto"]
             if auto:
@@ -263,7 +278,7 @@ class Access:
                 else:
                     record["status"] = "rejected"
 
-            if action not in ("read", "confirm") and session["persistent"]:
+            if action not in ("read", "read_context", "confirm") and session["persistent"]:
                 db.execute("UPDATE dot_pair SET state=? WHERE slot=1", (json.dumps(session),))
             elif action == "link":
                 db.execute("UPDATE dot_pair SET state=NULL WHERE slot=1")
@@ -288,6 +303,19 @@ class Access:
                 state["grant"] = digest(session["id"])[:32]
                 state["slot"] = session["next"]
                 state["now"] = timestamp
+            if session["persistent"]:
+                files = session.get("sharedFiles", {})
+                state["sharedFiles"] = sorted(files)
+                if guest is None:
+                    state.update(shareRev=session.get("shareRev", 0), sharedVersion=session.get("sharedVersion", 0))
+                elif files:
+                    state["shareTag"] = digest(session["id"] + str(session["shareRev"]))[:32]
+                    if action == "read_context":
+                        dispatch._fields(data, {"action", "file"})
+                        name = data.get("file", "")
+                        if not isinstance(name, str):
+                            raise ValueError("Invalid file")
+                        state["context"] = files.get(name, "")
             if guest is None:
                 state["id"] = session["id"]
         if action == "link":

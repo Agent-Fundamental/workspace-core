@@ -5,6 +5,7 @@
   let snapshot, timer, visible = false, generation = 0, writing = false, retry, notice;
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   let duration, cap, removeLimit;
+  let sharePanel, shareStatus, unshare;
   const cards = new Map();
   const noteProjects = new Set();
   const labels = [];
@@ -54,8 +55,8 @@
     cap = field(fields, 'input', 'Phút mỗi việc', 'Minutes per job');
     Object.assign(cap, {type:'number', min:'1', max:'10', defaultValue:'5', required:true});
     duration.onchange = allow.onchange = renderControls;
-    label(node('small', pairing), 'Kết nối 30 ngày không chia sẻ ghi chú. Các việc dùng chung số phút mỗi ngày.',
-      '30-day access excludes notes. Jobs share the daily minutes budget.');
+    label(node('small', pairing), 'Kết nối 30 ngày bắt đầu với thư viện riêng tư. Các việc dùng chung số phút mỗi ngày.',
+      '30-day access starts with a private Library. Jobs share the daily minutes budget.');
     label(node('button', pairing, 'rq-submit'), 'Ghép đôi', 'Pair');
     pairing.onsubmit = event => {
       event.preventDefault();
@@ -74,6 +75,42 @@
     access = node('div', dotPanel);
     access.hidden = true;
     review = node('div', access);
+    sharePanel = node('details', access);
+    label(node('summary', sharePanel), 'Thư viện cho Dot', 'Library for Dot');
+    const shared = node('div', sharePanel, 'rq-panel');
+    shareStatus = node('small', shared);
+    label(node('small', shared), 'Dot đọc từng tệp khi cần và có thể dùng nội dung cho việc trên PC hoặc Hub. Bản cập nhật cần chia sẻ lại.',
+      'Dot can read files on demand and include their contents in PC or Hub jobs. Share again to update the copy.');
+    const actions = node('div', shared);
+    const share = label(node('button', actions, 'rq-submit'), 'Chia sẻ bản hiện tại', 'Share current snapshot');
+    unshare = label(node('button', actions, 'rq-stop'), 'Ngừng chia sẻ', 'Stop sharing');
+    const scope = () => ({action:'share_library', id:access.dataset.id, revision:Number(sharePanel.dataset.revision)});
+    share.onclick = async () => {
+      const request = scope();
+      const description = dotStatus.textContent;
+      share.disabled = true;
+      try {
+        const {revision, files} = await api('/api/library', {action:'snapshot'});
+        if (!revision) throw Error(t('Đồng bộ thư viện trước.', 'Sync your Library first.'));
+        if (dotBusy || access.dataset.id !== request.id || Number(sharePanel.dataset.revision) !== request.revision) {
+          throw Error(t('Kết nối đang thay đổi. Hãy kiểm tra rồi thử lại.', 'Pairing changed or busy. Check and retry.'));
+        }
+        const warning = t('Chia sẻ các tệp sau với Dot? Dot có thể dùng nội dung trong việc trên PC hoặc đề xuất gửi tới Hub.',
+          'Share these files with Dot? Dot may use their contents in PC jobs or Hub proposals.');
+        if (confirm([description, warning, ...Object.keys(files).sort()].join('\n'))) {
+          await dotRequest({...request, snapshot:revision});
+        }
+      } catch (error) {
+        if (access.dataset.id === request.id) shareStatus.textContent = error.message;
+      } finally {
+        share.disabled = false;
+      }
+    };
+    unshare.onclick = () => {
+      if (confirm(t('Ngừng chia sẻ? Dot có thể đã lưu bản cũ.', 'Stop sharing? Dot may retain earlier copies.'))) {
+        dotRequest({...scope(), snapshot:0});
+      }
+    };
     removeLimit = label(node('button', access, 'rq-link'), 'Bỏ giới hạn lượt', 'Remove request limit');
     removeLimit.onclick = () => {
       const id = access.dataset.id;
@@ -91,6 +128,7 @@
     if (dotBusy && payload.action !== 'revoke') return;
     const check = ++dotGeneration;
     dotBusy = payload.action !== 'read';
+    sharePanel.inert = dotBusy;
     try {
       const state = await api('/api/dot', payload);
       if (check !== dotGeneration) return;
@@ -102,11 +140,17 @@
       }
       pairing.hidden = !!state.id;
       access.hidden = !state.id;
+      sharePanel.hidden = !state.persistent;
+      sharePanel.dataset.revision = String(state.shareRev);
+      shareStatus.textContent = state.sharedVersion ? 'v' + state.sharedVersion + ' · ' + state.sharedFiles.join(', ')
+        : t('Chưa chia sẻ tệp nào.', 'No files shared.');
+      unshare.hidden = !state.sharedVersion;
       access.dataset.id = state.id || '';
       removeLimit.hidden = !(state.persistent && state.proposals && state.remaining != null);
       const policy = state.auto ? t('Tự duyệt', 'Auto-approve') + ' · PC / ' + agents[state.auto.agent] +
         ' · ' + state.auto.minutes + t(' phút mỗi việc', ' min per job') : state.proposals ? t('Duyệt từng việc', 'Review proposals') : t('Chỉ đọc', 'Read only');
       dotStatus.textContent = state.id ? state.project + ' · ' + policy +
+        (state.sharedVersion ? t(' · Đã chia sẻ thư viện', ' · Library shared') : '') +
         (removeLimit.hidden ? '' : ' · ' + state.remaining + t('/8 lượt còn lại hôm nay (UTC)', '/8 left today (UTC)')) +
         ' · ' + t('đến ', 'until ') + new Date(state.until * 1000).toLocaleString() : '';
       const job = state.jobs?.find(j => j.status === 'pending');
@@ -133,7 +177,7 @@
     } catch (error) {
       if (check === dotGeneration) dotStatus.textContent = error.message;
     } finally {
-      if (check === dotGeneration) dotBusy = false;
+      if (check === dotGeneration) sharePanel.inert = dotBusy = false;
     }
   }
 
