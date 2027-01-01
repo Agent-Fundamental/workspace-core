@@ -95,7 +95,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
                 assert library["filenames"] == ["knowledge/code.md", "profile.md"]
                 assert library["knowledge"] == [{"title": "Code", "body": "Private rules"}]
                 return
-            files = {"profile.md": "# Owner\r\nPrivate profile", "knowledge/code.md": "# Code\r\n\r\nPrivate rules\r\n"}
+            files = {"profile.md": "# Owner\r\n" + "x" * 3992, "knowledge/code.md": "# Code\r\n\r\nPrivate rules\r\n"}
             sync = dict(action="sync", revision=0, files=files)
             for invalid in ({"sources.md": "# Sources\nPrivate"}, {"knowledge/../private.md": "# Data\nValue"},
                             {"knowledge/sk-abcdefghijklmnop.md": "# Example\nText"},
@@ -108,7 +108,7 @@ def test_web_boundaries_and_restart(tmp_path, monkeypatch):
             assert (await user.post("/api/library", json=sync)).status_code == 409
             (tmp_path / "profile.md").unlink()
             initial = (await user.post("/api/library", json=sync)).json()
-            assert initial["revision"] == 1 and initial["profile"] == "# Owner\nPrivate profile"
+            assert initial["revision"] == 1 and initial["profile"] == "# Owner\n" + "x" * 3992
             snapshot = (await user.post("/api/library", json={"action": "snapshot"})).json()
             assert snapshot == {"revision": 1, "files": {k: v.replace("\r\n", "\n") for k, v in files.items()}}
             sync["revision"] = 1

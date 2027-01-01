@@ -44,11 +44,15 @@ def valid(token, digest):
                 and secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), digest))
 
 
+def disk_library():
+    root = desk.runner.DATA
+    return any((root / name).exists() or (root / name).is_symlink()
+               for name in ("profile.md", "sources.md", "pending.md")) or any((root / "knowledge").glob("*.md"))
+
+
 def web_library(db, data):
     snapshot = data == {"action": "snapshot"}
-    root = desk.runner.DATA
-    disk = any((root / name).exists() or (root / name).is_symlink()
-               for name in ("profile.md", "sources.md", "pending.md")) or any((root / "knowledge").glob("*.md"))
+    disk = disk_library()
     if disk and data:
         raise desk.Conflict("This Library is file-based. Use the normal Library view and update files on disk.")
     result = desk.library(db)
@@ -68,7 +72,9 @@ def web_library(db, data):
             dispatch._text(name, 80)
             if name != "profile.md" and not re.fullmatch(r"knowledge/[a-z][a-z0-9-]{0,31}\.md", name):
                 raise ValueError
-            raw = dispatch._text(raw, 4000).replace("\r\n", "\n").replace("\r", "\n")
+            if not isinstance(raw, str):
+                raise ValueError
+            raw = dispatch._text(raw.replace("\r\n", "\n").replace("\r", "\n"), 4000)
             files[name] = raw
             note = desk.library_note(raw)
             if not raw.startswith("# ") or not note["title"].strip() or not note["body"]:
@@ -85,6 +91,8 @@ def web_library(db, data):
             revision += 1
             db.execute("INSERT OR REPLACE INTO library VALUES (1, ?, ?)", (revision, json.dumps(files)))
             saved = files
+        if disk_library():
+            raise desk.Conflict("Files appeared on disk. Review the Library before syncing.")
         db.commit()
     if saved:
         result["profile"] = saved["profile.md"]
