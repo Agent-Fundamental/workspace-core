@@ -312,7 +312,7 @@ def codex_permissions():
     return 'permissions.desk={filesystem={' + files + '},network={enabled=false}}'
 
 
-def command(job, context=""):
+def command(job, context="", *, pc=False):
     if job.get("target"):
         data = {k: job[k] for k in ("base", "target", "criteria", "agent", "plan")}
         return ticket.python_script(Path(ticket.__file__).resolve()), json.dumps(
@@ -331,7 +331,14 @@ def command(job, context=""):
     if ORG:
         return modes.company_command(job["agent"], model, PROFILE / "cli"), prompt + "\n"
     if job["agent"] == "codex":
-        profile = ["-p", "worker"] if (Path.home() / ".codex/worker.config.toml").is_file() else []
+        if pc:
+            # --ignore-user-config can also skip -p worker. Use explicit overrides from this installation.
+            instructions = Path(__file__).resolve().with_name("pc-worker.md")
+            profile = ["-c", 'model_reasoning_effort="medium"', "-c", "features.hooks=false",
+                       "-c", "features.multi_agent=false", "-c", "features.skip_host_skill_discovery=true",
+                       "-c", "features.skill_search=false", "-c", "model_instructions_file=" + json.dumps(str(instructions), ensure_ascii=False)]
+        else:
+            profile = ["-p", "worker"] if (Path.home() / ".codex/worker.config.toml").is_file() else []
         return ["codex", "exec", *profile, "--ignore-user-config", *(["-m", model] if model else []), "--json", "--ephemeral", "--skip-git-repo-check",
                 "-c", "features.apps=false", "-c", "features.plugins=false", "-c", "agents.enabled=false",
                 "-c", "features.omit_skill_descriptions=true",
