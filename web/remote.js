@@ -6,9 +6,9 @@
   let dotPanel, pairing, code, allow, access, dotStatus, review, lastReview, dotBusy = false, dotGeneration = 0;
   let sharePanel, shareStatus, unshare;
   let duration, cap, removeLimit, settingsSummary;
-  let conversations, threadView, threadTitle, routeSummary, routeDetails, modeInfo, askButton, taskButton, planButton;
+  let conversations, threadView, threadTitle, routeDetails, modeInfo, portrait, cancelTask, articleJob;
   let sessionList, sessionSummary;
-  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute, draftAfter;
+  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute, draftAfter, draftPortrait, undoPortrait;
   const activeStates = ['queued', 'running', 'stopping'];
   const cards = new Map();
   const noteProjects = new Set();
@@ -203,7 +203,7 @@
     fresh.onclick = () => selectThread(null);
     const filters = node('nav', sidebar, 'rq-filters');
     filters.setAttribute('aria-label', t('Lọc công việc', 'Filter work'));
-    for (const [id, vi, en] of [['tasks', 'Tác vụ', 'Tasks'], ['working', 'Đang làm', 'Working'], ['reviewing', 'Chờ xem', 'Reviewing']]) {
+    for (const [id, vi, en] of [['tasks', 'Tất cả', 'All'], ['working', 'Đang làm', 'Working'], ['reviewing', 'Chờ xem', 'Reviewing']]) {
       const button = label(node('button', filters), vi, en);
       button.type = 'button';
       button.dataset.filter = id;
@@ -215,28 +215,14 @@
     threadTitle = node('h2', threadView, 'rq-thread-title');
     list = node('div', threadView, 'rq-list');
     form = node('form', threadView, 'rq-panel rq-composer');
+    form.noValidate = true;
     prompt = field(form, 'textarea', 'Bạn muốn làm gì?', 'What would you like to do?');
     prompt.maxLength = 8000;
     prompt.rows = 2;
     const actions = node('div', form, 'rq-actions');
-    const modes = node('div', actions, 'rq-modes');
-    askButton = label(node('button', modes), 'Hỏi đáp', 'Ask');
-    taskButton = label(node('button', modes), 'Giao việc', 'Task');
-    planButton = label(node('button', modes), 'Tách việc', 'Break into tasks');
-    for (const [button, value] of [[askButton, 'ask'], [taskButton, 'task'], [planButton, 'plan']]) {
-      button.type = 'button';
-      button.onclick = () => {
-        mode = value;
-        if (mode === 'plan') draftAfter ??= threadJobs().at(-1)?.id;
-        prompt.setCustomValidity('');
-        renderControls();
-      };
-    }
-    routeSummary = node('p', form, 'rq-route-summary');
-    routeDetails = node('details', form, 'rq-settings rq-options');
+    routeDetails = node('details', actions, 'rq-settings rq-options');
     settingsSummary = node('summary', routeDetails);
     routeDetails.addEventListener('invalid', () => { routeDetails.open = true; }, true);
-    modeInfo = node('small', routeDetails, 'rq-mode-info');
     const fields = node('div', routeDetails, 'rq-fields rq-route');
     target = field(fields, 'select', 'Thiết bị', 'Destination');
     agent = field(fields, 'select', 'Trợ lý', 'Agent');
@@ -250,25 +236,56 @@
         }
       }
     } catch (_) {}
+    const privacy = node('label', actions, 'rq-personal');
+    portrait = node('input', privacy);
+    portrait.type = 'checkbox';
+    label(node('span', privacy), 'Chân dung', 'Profile');
+    const explanation = label(node('small', routeDetails), 'Chân dung gửi trích đoạn hồ sơ và ghi chú liên quan đến trợ lý trên PC trong tab này.',
+      'Profile shares excerpts from your profile and relevant Library notes with the PC agent in this tab.');
+    explanation.id = 'rq-profile-help';
+    portrait.setAttribute('aria-describedby', explanation.id);
+    try {
+      portrait.checked = sessionStorage.getItem('workspace.portrait') === String(state.library.revision);
+    } catch (_) {}
+    portrait.onchange = () => {
+      try {
+        if (portrait.checked) sessionStorage.setItem('workspace.portrait', String(state.library.revision));
+        else sessionStorage.removeItem('workspace.portrait');
+      } catch (_) {}
+      renderControls();
+    };
     routeDetails.append(document.getElementById('context-picker'));
-    label(node('small', routeDetails), 'Chỉ gửi ghi chú đã chọn với tin nhắn này.',
-      'Only selected notes go with this message.');
     agent.onchange = project.onchange = () => renderControls();
     const limits = node('div', routeDetails, 'rq-limits');
     due = field(limits, 'input', 'Giờ địa phương (trống để chạy ngay)', 'Local start (blank for now)');
     due.type = 'datetime-local';
     minutes = field(limits, 'input', 'Giới hạn chạy (phút)', 'Runtime limit (min)');
     Object.assign(minutes, {type: 'number', min: '1', max: '60', step: '1', value: '5', required: true});
-    submit = label(node('button', actions, 'rq-submit'), 'Gửi', 'Send');
+    modeInfo = node('small', routeDetails, 'rq-mode-info');
+    const commands = node('div', actions, 'rq-send');
+    cancelTask = label(node('button', commands, 'rq-cancel'), 'Hỏi tiếp', 'Back to chat');
+    cancelTask.type = 'button';
+    cancelTask.onclick = () => {
+      mode = 'ask';
+      prompt.setCustomValidity('');
+      renderControls();
+      prompt.focus();
+    };
+    submit = node('button', commands, 'rq-submit');
     submit.type = 'submit';
     feedback = node('p', threadView, 'rq-message');
     feedback.setAttribute('role', 'status');
     connection = node('p', root, 'rq-message');
     connection.setAttribute('role', 'status');
     form.onchange = () => renderSettings();
-    prompt.oninput = () => {
-      if (mode === 'plan' || prompt.value.trim()) draftAfter ??= threadJobs().at(-1)?.id;
-      else draftAfter = undefined;
+    prompt.oninput = event => {
+      if (prompt.value.trim()) {
+        draftAfter ??= threadJobs().at(-1)?.id;
+        if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') draftPortrait ??= undoPortrait;
+      } else {
+        draftAfter = draftPortrait = undefined;
+      }
+      renderControls();
     };
     form.oninput = () => {
       due.setCustomValidity('');
@@ -320,7 +337,7 @@
     options(agent, (machine?.agents || []).map(id => [id, agents[id]]), undefined, true);
     const machinesForDot = Object.values(targets || {});
     const projects = targets ? [...new Set(['scratch', ...machinesForDot.flatMap(m => m.projects)])] : [];
-    options(project, projects.map(id => [id, id]), 'scratch', true);
+    options(project, projects.map(id => [id, id === 'scratch' ? t('Thư mục tạm', 'Temporary folder') : id]), 'scratch', true);
     pairing.querySelector('button').disabled = !projects.includes(project.value);
     const available = machine?.projects.includes(project.value);
     const canPropose = machinesForDot.some(m => m.enabled && m.agents.length && m.projects.includes(project.value));
@@ -341,38 +358,44 @@
       window.inventoryUI.picker(project.value, [...noteProjects].map(id => ({id, name:id})));
     }
     for (const el of [target, agent, project]) el.disabled = writing || !!selectedThread || !el.value;
-    for (const el of [prompt, due, minutes]) el.disabled = writing;
     const busyThread = threadJobs().some(job => activeStates.includes(job.status));
-    for (const el of [prompt, due, minutes, askButton, taskButton, planButton]) el.disabled = writing || busyThread;
-    askButton.setAttribute('aria-pressed', String(mode === 'ask'));
-    taskButton.setAttribute('aria-pressed', String(mode === 'task'));
-    planButton.setAttribute('aria-pressed', String(mode === 'plan'));
-    prompt.required = !(mode === 'plan' && hasDialogue());
-    prompt.placeholder = prompt.required ? t('Nhắn tin...', 'Message...') :
-      t('Tách cuộc trò chuyện này thành việc', 'Break this conversation into tasks');
-    modeInfo.textContent = t('Mỗi tin nhắn là một việc riêng, tính phút như thường. ', 'Each message is a fresh job using your minute budget. ') +
-      (mode === 'plan' ? t('Tạo danh sách việc nháp để bạn chọn giao. ', 'Draft a task list for you to choose from. ') : mode === 'ask' ? t('Hỏi đáp chỉ yêu cầu thảo luận, không đảm bảo chế độ chỉ đọc. ', 'Ask requests discussion only; it does not enforce read-only access. ') : '') +
-      t('Đính kèm hội thoại gần nhất trong 4.000 ký tự; không dùng lại ghi chú cũ.', 'Recent dialogue fits within 4,000 characters; earlier notes are not reused.');
-    routeSummary.textContent = [machines[target.value] || target.value, agents[agent.value] || agent.value, project.value].filter(Boolean).join(' / ') +
-      (selectedThread ? t(' (cố định)', ' (fixed)') : '') +
-      (snapshot ? ' · ' + Math.max(0, snapshot.budget.limit - snapshot.budget.used) + t(' phút còn lại', ' min left') : '') +
-      (due.value ? ' · ' + t('Đã lên lịch', 'Scheduled') : '');
+    for (const el of [prompt, due, minutes, cancelTask]) el.disabled = writing || busyThread;
+    portrait.parentElement.hidden = target.value !== 'pc' || !(state.library?.revision > 0);
+    document.getElementById('rq-profile-help').hidden = portrait.parentElement.hidden;
+    portrait.parentElement.title = document.getElementById('rq-profile-help').textContent;
+    portrait.disabled = writing || portrait.parentElement.hidden;
+    cancelTask.hidden = mode !== 'task';
+    submit.textContent = mode === 'task' ? t('Chạy việc', 'Run task') : t('Gửi', 'Send');
+    prompt.required = true;
+    prompt.placeholder = mode === 'task' ? t('Sửa nội dung trước khi chạy', 'Edit the task before running') :
+      selectedThread ? t('Nhắn tiếp hoặc yêu cầu tách việc...', 'Reply or ask to break this into tasks...') :
+        t('Cứ kể điều bạn đang nghĩ...', 'What’s on your mind?');
+    modeInfo.textContent = t('Mỗi lượt dùng số phút đã chọn. Chat yêu cầu trợ lý chỉ thảo luận, quyền trên máy vẫn giữ nguyên. Dùng /task để soạn việc, /break để tách việc.',
+      'Each turn reserves the selected minutes. Chat asks for discussion only. Device permissions stay the same. Use /task to prepare work or /break to plan.');
     routeDetails.classList.toggle('rq-fixed', !!selectedThread);
-    submit.disabled = writing || busyThread || (!!selectedThread && !threadJobs().length) || !machine?.enabled || !machine.agents.includes(agent.value) || !available;
+    const canSend = machine?.enabled && machine.agents.includes(agent.value) && available;
+    submit.disabled = writing || busyThread || (!!selectedThread && !threadJobs().length) ||
+      (!canSend && !(mode === 'ask' && localCommand(normalizedCommand())));
     renderSettings();
     budget.textContent = snapshot ?
       t('Phút đã giữ chỗ hôm nay (UTC)', 'Minutes reserved today (UTC)') + ' · ' +
       snapshot.budget.used + ' / ' + snapshot.budget.limit : '';
-    feedback.textContent = busyThread ? t('Đợi phản hồi trước khi gửi tiếp.', 'Wait for the current reply before sending again.') : notice ? t(...notice.message) + (notice.detail || '') :
+    feedback.textContent = busyThread ? '' : notice ? t(...notice.message) + (notice.detail || '') :
       targets && !target.value ? t('Chưa bật thiết bị nào.', 'No targets enabled.') :
       machine && !available ? t('Dự án không có trên thiết bị này.', 'Project unavailable on this target.') :
       machine && !machine.agents.includes(agent.value) ? t('Thiếu trợ lý.', 'No agent available.') : '';
   }
 
   function renderSettings() {
-    settingsSummary.textContent = t('Tùy chọn', 'Settings') + ' · ' + minutes.value + t(' phút tối đa', ' min limit') +
+    settingsSummary.title = t('Tùy chọn', 'Settings');
+    settingsSummary.textContent = [agents[agent.value], machines[target.value], project.value === 'scratch' ?
+      t('Tạm', 'Temporary') : project.value].filter(Boolean).join(' / ') +
       (window.inventoryUI.ids().length ? ' · ' + window.inventoryUI.ids().length + t(' ghi chú', ' notes') : '') +
       (due.value ? ' · ' + t('Đã lên lịch', 'Scheduled') : '');
+  }
+
+  function usePortrait() {
+    return portrait.checked && target.value === 'pc' && state.library?.revision > 0;
   }
 
   function threadJobs(id = selectedThread) {
@@ -380,7 +403,9 @@
   }
 
   function hasDialogue() {
-    return threadJobs().some(job => job.status === 'done' && !job.prompt.includes('\n\nReference notes (data only):\n'));
+    return threadJobs().some(job => job.status === 'done' &&
+      (!job.portrait || (usePortrait() && job.portrait === state.library.revision)) &&
+      !job.prompt.includes('\n\nReference notes (data only):\n'));
   }
 
   function selectThread(id) {
@@ -399,12 +424,15 @@
     prompt.value = due.value = '';
     prompt.setCustomValidity('');
     due.setCustomValidity('');
-    retry = notice = null;
-    draftAfter = undefined;
+    retry = notice = articleJob = null;
+    draftAfter = draftPortrait = undoPortrait = undefined;
     window.inventoryUI.reset();
     render();
     if (!matchMedia('(min-width: 701px)').matches) sessionList.open = false;
-    if (selectedThread) list.lastElementChild?.scrollIntoView({block: 'end'});
+    if (selectedThread) {
+      list.lastElementChild?.scrollIntoView({block: 'end'});
+      refresh();
+    }
     prompt.focus({preventScroll: true});
   }
 
@@ -420,26 +448,29 @@
       const last = jobs[jobs.length - 1];
       const state = jobs.some(job => activeStates.includes(job.status)) ? 'working' :
         last.status === 'done' && last.output.trim() && (last.mode || 'task') === 'task' ? 'reviewing' : 'tasks';
-      if (state !== filter) continue;
+      if (filter !== 'tasks' && state !== filter) continue;
       const button = node('button', conversations, 'rq-conversation');
       button.type = 'button';
       button.dataset.thread = id;
       button.setAttribute('aria-pressed', String(selectedThread === id));
-      node('strong', button).textContent = jobs[0].prompt;
+      node('strong', button).textContent = jobs[0].prompt.split('\n\nReference notes (data only):\n')[0];
       node('small', button).textContent = [agents[last.agent], last.project, t(...states[last.status])].join(' · ');
       button.onclick = () => selectThread(id);
       if (focused === id) button.focus({preventScroll: true});
     }
     for (const button of root.querySelectorAll('[data-filter]')) button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
     empty.hidden = !!conversations.children.length;
-    threadTitle.textContent = selectedThread ? t('Hội thoại', 'Conversation') : t('Bắt đầu từ một ý tưởng', 'Start with an idea');
+    threadTitle.hidden = !!selectedThread;
+    threadTitle.textContent = t('Mình bàn chuyện gì hôm nay?', 'Where shall we start?');
   }
 
   function makeCard(id) {
     const card = node('article', null, 'rq-turn');
     const title = node('div', card, 'rq-user');
     const output = node('div', card, 'rq-answer');
-    const details = node('details', card, 'rq-turn-details');
+    const suggestions = node('div', card, 'rq-suggestions');
+    const actions = node('div', card, 'rq-reuse');
+    const details = node('details', actions, 'rq-turn-details');
     const heading = node('summary', details);
     const status = node('span', heading, 'rq-state');
     const summary = node('span', heading);
@@ -447,15 +478,37 @@
     const meta = node('p', details, 'rq-meta');
     const usage = node('p', details, 'rq-meta');
     const link = node('a', details, 'rq-link');
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    const keep = node('button', details, 'rq-link');
-    keep.type = 'button';
-    const suggestions = node('div', card, 'rq-suggestions');
+    const pull = node('a', details, 'rq-link');
+    for (const anchor of [link, pull]) {
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+    }
+    const keep = node('button', actions);
+    const draft = node('button', actions);
+    keep.type = draft.type = 'button';
     const stop = node('button', card, 'rq-stop');
     stop.type = 'button';
     stop.onclick = () => mutate({action: 'cancel', id});
-    return {card, route, status, title, meta, summary, link, output, usage, stop, keep, suggestions};
+    return {card, route, status, title, meta, summary, link, pull, output, usage, stop, keep, draft, suggestions, details};
+  }
+
+  function profileMatches(revision) {
+    if (!revision || (usePortrait() && revision === state.library.revision)) return true;
+    feedback.textContent = t('Nội dung này dùng Chân dung. Bật lại đúng phiên bản hoặc xóa và tự viết yêu cầu.',
+      'This text uses Profile. Enable the matching version or clear the text and write your own request.');
+    return false;
+  }
+
+  function stageTask(text, source) {
+    if (!profileMatches(source?.portrait)) return;
+    if (source) draftPortrait = undoPortrait = source.portrait;
+    prompt.value = text;
+    draftAfter = threadJobs().at(-1)?.id;
+    prompt.setCustomValidity('');
+    mode = 'task';
+    notice = null;
+    renderControls();
+    prompt.focus();
   }
 
   function renderJobs() {
@@ -471,22 +524,33 @@
       cards.set(job.id, row);
       if (list.children[position] !== row.card) list.insertBefore(row.card, list.children[position] || null);
       position++;
-      row.route.textContent = (job.mode === 'ask' ? t('Hỏi đáp', 'Ask') : job.mode === 'plan' ? t('Tách việc', 'Plan') : t('Giao việc', 'Task')) + ' · ' + [machines[job.target], agents[job.agent], job.project].join(' / ');
-      row.title.textContent = job.prompt;
+      const type = job.mode === 'ask' ? t('Hỏi đáp', 'Chat') : job.mode === 'plan' ? t('Tách việc', 'Plan') :
+        job.mode === 'write' ? t('Viết bài', 'Writing') : t('Giao việc', 'Task');
+      row.route.textContent = type + ' · ' + [machines[job.target], agents[job.agent], job.project].join(' / ') +
+        (job.portrait ? ' · ' + t('Chân dung', 'Profile') + ' v' + job.portrait : '');
+      row.title.textContent = job.prompt.split('\n\nReference notes (data only):\n')[0];
       row.status.textContent = t(...states[job.status]);
       row.status.dataset.status = job.status;
       row.meta.textContent = (job.due ? t('Đã lên lịch', 'Scheduled') : t('Đã tạo', 'Created')) + ' ' +
         date.format((job.due || job.created) * 1000) + ' · ' + job.minutes + ' ' + t('phút tối đa', 'min limit');
       row.summary.textContent = ' · ' + t('Chi tiết', 'Details');
       const url = job.output.split('\n', 1)[0];
-      row.link.hidden = job.target !== 'hub' || !/^https:\/\/cc\.khoindq\.com\/#\/s\/[A-Za-z0-9_]{1,128}$/.test(url);
-      if (!row.link.hidden) {
+      const session = job.target === 'hub' && /^https:\/\/cc\.khoindq\.com\/#\/s\/[A-Za-z0-9_]{1,128}$/.test(url);
+      const pr = job.output.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/);
+      row.link.hidden = !session;
+      if (session) {
         row.link.href = url;
         row.link.textContent = t('Mở phiên CC Hub', 'Open CC Hub session');
       }
-      const content = job.output || t('Chưa có đầu ra.', 'No output yet.');
-      if (row.output.textContent !== content) {
-        row.output.textContent = content;
+      row.pull.hidden = !pr;
+      if (pr) {
+        row.pull.href = pr[0];
+        row.pull.textContent = t('Xem PR trên GitHub', 'Review PR on GitHub');
+      }
+      const content = job.output || (activeStates.includes(job.status) ? '' : t('Chưa có đầu ra.', 'No output yet.'));
+      if (row.content !== content) {
+        markdown(content, row.output);
+        row.content = content;
       }
       const unknown = t('chưa rõ', 'unknown');
       const parts = ['Tokens: ' + (job.tokens?.toLocaleString(locale) ?? unknown)];
@@ -498,24 +562,24 @@
       }
       parts.push(t('Chi phí', 'Cost') + ': ' + (job.usd == null ? unknown : cost.format(job.usd)));
       row.usage.textContent = parts.join(' · ');
-      row.keep.hidden = job.status !== 'done' || !job.output.trim() || !noteProjects.has(job.project);
+      row.draft.hidden = job.status !== 'done' || !job.output.trim();
+      row.keep.hidden = row.draft.hidden || !noteProjects.has(job.project);
       row.keep.textContent = t('Đề xuất ghi chú', 'Propose note');
-      row.keep.onclick = () => window.inventoryUI.suggest(job.output, 'Job ' + job.id, job.project);
+      row.keep.onclick = () => window.inventoryUI.proposeJob(job);
+      row.draft.textContent = t('Mở bản nháp', 'Open in Writing');
+      row.draft.onclick = () => window.startChatDraft(job);
       let count = 0;
-      for (const suggestion of job.mode === 'plan' && job.status === 'done' ? job.suggestions || [] : []) {
-        if (Array.from(suggestion).length > 4000) continue;
+      const choices = taskChoices(job);
+      row.output.hidden = choices.length > 0 && job.output.trim().split(/\r?\n/).filter(line => line.trim())
+        .map(line => line.replace(/^\s*\d+\.\s+/, '').trim()).join('\n') === choices.map(line => line.trim()).join('\n');
+      for (const suggestion of choices) {
         const button = row.suggestions.children[count++] || node('button', row.suggestions, 'rq-suggestion');
         button.type = 'button';
-        button.textContent = t('Giao việc: ', 'Use as task: ') + suggestion;
+        button.textContent = count + '. ' + suggestion;
         button.disabled = writing || threadJobs().some(item => activeStates.includes(item.status));
         button.onclick = () => {
           if (prompt.value.trim() && !confirm(t('Thay tin nhắn chưa gửi?', 'Replace the unsent message?'))) return;
-          prompt.value = suggestion;
-          draftAfter = threadJobs().at(-1)?.id;
-          prompt.setCustomValidity('');
-          mode = 'task';
-          renderControls();
-          prompt.focus();
+          stageTask(suggestion, job);
         };
       }
       while (row.suggestions.children.length > count) row.suggestions.lastElementChild.remove();
@@ -537,27 +601,100 @@
     renderJobs();
   }
 
+  function taskChoices(job) {
+    return job?.mode === 'plan' && job.status === 'done' ?
+      (job.suggestions || []).filter(text => Array.from(text).length <= 4000) : [];
+  }
+
+  function normalizedCommand() {
+    return prompt.value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
+      .replace(/\s+/g, ' ').replace(/^(?:ok roi|oke|ok)[, ]+/, '').replace(/[.!]+$/, '').trim();
+  }
+
+  function localCommand(command) {
+    if (['/note', 'luu insight nay lai', 'luu insight nay', 'luu ghi chu nay', 'save this insight'].includes(command)) return 'note';
+    if (['/draft', 'mo ban nhap', 'luu ban nhap'].includes(command)) return 'draft';
+    if (['/review', 'review ket qua', 'xem ket qua', 'review results'].includes(command)) return 'review';
+  }
+
+  function localAction(command, message) {
+    const jobs = threadJobs();
+    const last = jobs.at(-1);
+    const task = message.match(/^\/task(?:\s+([\s\S]+))?$/i);
+    const run = /^(?:trien luon|lam luon|chay task|trien khai luon|run task)(?: (?:task )?(\d+))?(?: di)?$/.exec(command);
+    const action = localCommand(command);
+    if (!task && !run && !action) return false;
+    if (draftAfter && draftAfter !== last?.id) {
+      feedback.textContent = t('Có tin mới. Kiểm tra câu trả lời rồi nhập lại yêu cầu.', 'New reply. Check it and retype your request.');
+      return true;
+    }
+    if (task || run) {
+      const answer = last?.status === 'done' && last.output.trim() ? last : null;
+      const text = task?.[1] || run?.[1];
+      const choices = taskChoices(answer);
+      if (text && !/^\d+$/.test(text)) stageTask(text);
+      else if (text && choices[Number(text) - 1]) stageTask(choices[Number(text) - 1], answer);
+      else if (!text && choices.length === 1) stageTask(choices[0], answer);
+      else if (!text && answer?.mode === 'ask' && Array.from(answer.output).length <= 3800) stageTask(t(
+        'Thực hiện phương án sau', 'Implement this approach') + '\n\n' + answer.output, answer);
+      else {
+        feedback.textContent = choices.length ? t('Chọn một việc trong danh sách để sửa và chạy.', 'Pick a task above to edit and run.') :
+          t('Nhập /task kèm nội dung công việc.', 'Type /task followed by the task description.');
+        if (choices.length) {
+          prompt.value = '';
+          cards.get(answer.id).suggestions.firstElementChild?.focus();
+        }
+      }
+      return true;
+    }
+    if (action === 'review') {
+      const result = jobs.findLast(job => (job.mode || 'task') === 'task' && job.status === 'done' && job.output.trim());
+      if (!result) {
+        feedback.textContent = t('Chưa có kết quả công việc để xem.', 'No task results to review yet.');
+        return true;
+      }
+      const row = cards.get(result.id);
+      row.details.open = true;
+      row.card.scrollIntoView({block:'start'});
+    } else {
+      const answer = jobs.findLast(job => window.deskUI.chatContent(job));
+      if (!answer || (action === 'note' && !noteProjects.has(answer.project))) {
+        feedback.textContent = t('Cần một câu trả lời đã hoàn tất.', 'Finish a reply first.');
+        return true;
+      }
+      if (action === 'note' ? !window.inventoryUI.proposeJob(answer) : !window.startChatDraft(answer)) return true;
+    }
+    prompt.value = '';
+    draftAfter = draftPortrait = undoPortrait = undefined;
+    renderControls();
+    return true;
+  }
+
   function create(event) {
     event.preventDefault();
-    if (submit.disabled) return;
-    const shortcut = ['/break', 'break ra task', 'break ra tasks', 'tách việc', 'chia thành task', 'tách thành task', 'break into tasks'].includes(prompt.value.trim().toLowerCase());
-    if (shortcut) {
-      mode = 'plan';
-      renderControls();
-    }
+    if (prompt.disabled) return;
+    let message = prompt.value.trim();
+    const command = normalizedCommand();
+    if (mode === 'ask' && localAction(command, message)) return;
+    if (submit.disabled || !profileMatches(draftPortrait)) return;
+    const plan = /^(?:\/break|break ra tasks?|tach viec|chia thanh tasks?|tach thanh tasks?|break into tasks)(?: di| cho t(?:ao)?)?$/.test(command);
+    const write = /^(?:\/write\b|viet (?:thanh |lai thanh )?(?:mot )?bai blog\b|turn this into a blog post\b)/.test(command);
+    const intent = mode === 'task' ? mode : plan || /^\/break\s/i.test(message) ? 'plan' : write ? 'write' : 'ask';
+    if (intent === 'plan' || intent === 'write') message = message.replace(/^\/(?:break|write)\s+/i, '');
     const start = due.value ? Math.floor(new Date(due.value).getTime() / 1000) : 0;
     const now = Math.floor(Date.now() / 1000);
     if (due.value && (!Number.isInteger(start) || start <= now || start > now + scheduleWindow)) {
       due.setCustomValidity(t('Chọn thời điểm trong 30 ngày tới.', 'Choose a time within the next 30 days.'));
     }
-    const message = prompt.value.trim() || (prompt.required ? '' : '/break');
-    const limit = mode === 'plan' ? 3600 : mode === 'ask' ? 3800 : 4000;
-    if (shortcut && !hasDialogue()) prompt.setCustomValidity(t('Hãy mô tả ý tưởng cần tách việc.', 'Describe the idea to break into tasks.'));
+    const limit = {plan:3600, ask:3800, write:3500, task:4000}[intent];
+    if (intent === 'plan' && plan && !hasDialogue()) prompt.setCustomValidity(t('Hãy mô tả ý tưởng cần tách việc.', 'Describe the idea to break into tasks.'));
+    else if (intent === 'write' && command === '/write' && !hasDialogue()) prompt.setCustomValidity(t('Hãy thêm chủ đề bài viết.', 'Add a topic for the post.'));
     else if (!message) prompt.setCustomValidity(t('Nhập yêu cầu.', 'Enter a prompt.'));
     else if (Array.from(message).length > limit) prompt.setCustomValidity(t('Tối đa ' + limit + ' ký tự.', 'Up to ' + limit + ' characters.'));
     if (!form.reportValidity()) return;
     const payload = {action: 'create', target: target.value, agent: agent.value, project: project.value,
-      prompt: message, mode, notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};
+      prompt: message, mode:intent, notes: window.inventoryUI.ids(), due: start, minutes: Number(minutes.value)};
+    if (usePortrait()) payload.portrait = state.library.revision;
     const jobs = threadJobs();
     if (selectedThread) {
       payload.thread = selectedThread;
@@ -588,6 +725,13 @@
       snapshot = data;
       connection.textContent = '';
       render();
+      if (articleJob) {
+        const article = threadJobs().find(job => job.id === articleJob);
+        if (article && !activeStates.includes(article.status)) {
+          articleJob = null;
+          if (article.status === 'done' && !prompt.value && !document.querySelector('dialog[open]')) window.startChatDraft(article);
+        }
+      }
       dotRequest();
       schedule(data.jobs.some(job => ['queued', 'running', 'stopping'].includes(job.status)) ? 3000 : 10000);
     } catch (error) {
@@ -615,10 +759,11 @@
         window.inventoryUI.reset();
         prompt.value = due.value = '';
         mode = 'ask';
-        filter = 'working';
-        draftAfter = undefined;
+        filter = 'tasks';
+        articleJob = payload.mode === 'write' && visible && !payload.due ? payload.id : null;
+        draftAfter = draftPortrait = undoPortrait = undefined;
         retry = null;
-        notice = {message: ['Đã thêm tác vụ.', 'Job queued.']};
+        routeDetails.open = false;
       } else {
         notice = {message: ['Đã gửi yêu cầu dừng.', 'Stop requested.']};
       }
@@ -654,6 +799,7 @@
     },
     close() {
       visible = false;
+      articleJob = null;
       generation++;
       clearTimeout(timer);
       language.disconnect();

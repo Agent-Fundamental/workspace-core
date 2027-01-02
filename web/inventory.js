@@ -257,7 +257,7 @@
   }
   async function suggest(body = '', source = '', projectId = '', name = '', category = '') {
     if (onlineDesk && !ready) await refresh();
-    if (dialog?.open) return;
+    if (dialog?.open) return false;
     dialog = element('dialog');
     dialog.className = 'inventory-dialog';
     dialog.setAttribute('aria-labelledby', 'inventory-proposal-title');
@@ -349,6 +349,12 @@
       }
     };
     dialog.showModal();
+    return true;
+  }
+  function proposeJob(job) {
+    const content = window.deskUI.chatContent(job);
+    if (!content) return false;
+    return suggest(content.body, 'Chat ' + job.id, typeof job.project === 'string' ? job.project : '', content.title, 'note');
   }
   function translate() {
     drawList();
@@ -359,7 +365,7 @@
   function selectedTitles() {
     return ids().map(id => items.find(item => item.id === id).title);
   }
-  window.inventoryUI = {load, translate, picker, ids, selectedTitles, reset, suggest};
+  window.inventoryUI = {load, translate, picker, ids, selectedTitles, reset, suggest, proposeJob};
   if (view) {
     new MutationObserver(() => { if (!view.hidden) load(); }).observe(view, {attributes: true, attributeFilter: ['hidden']});
     if (!view.hidden) load();

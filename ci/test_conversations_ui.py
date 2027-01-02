@@ -24,7 +24,7 @@ def test_conversation_ui_in_chrome(tmp_path):
         {...job('d'.repeat(32),'done','task','Empty result'),output:''}],
         targets:{pc:{enabled:true,online:true,projects:['scratch'],agents:['codex']},
           hub:{enabled:false,online:false,projects:['scratch'],agents:['claude']}},
-        budget:{used:15,limit:120},items:[],projects:['scratch']};
+        budget:{used:15,limit:120},revision:3,items:[],projects:['scratch'],knowledge:[]};
       window.fixture.jobs[0].suggestions = ['Draft the home screen', 'Add a reading list', 'x'.repeat(4001), '📕'.repeat(3000)];
       window.sent = [];
       window.fetch = async (_, options) => {
@@ -61,7 +61,9 @@ def test_conversation_ui_in_chrome(tmp_path):
         const prompt = form.querySelector('textarea');
         const submit = form.querySelector('[type=submit]');
         const route = form.querySelectorAll('select');
-        check(form.querySelector('.rq-modes button').getAttribute('aria-pressed') === 'true','default ask');
+        check(!form.querySelector('.rq-modes') && form.querySelector('.rq-cancel').hidden,'single composer');
+        const profile = form.querySelector('.rq-personal input');
+        check(!profile.disabled && !profile.checked,'portrait opt-in');
         window.confirm = () => true;
         prompt.value = 'Abandoned first draft';
         document.querySelector('.rq-new').click();
@@ -71,6 +73,20 @@ def test_conversation_ui_in_chrome(tmp_path):
         document.querySelector('.rq-conversation').click();
         check(document.querySelector('.rq-answer').textContent === 'Fixture feedback','visible output');
         check([...route].every(select => select.disabled),'fixed route');
+        fixture.targets.pc.enabled = false;
+        window.remote.close(); window.remote.open();
+        await wait();
+        check(submit.disabled,'unavailable target blocks worker');
+        prompt.value = '/review';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        submit.click();
+        check(document.querySelector('.rq-turn-details').open && !sent.length,'local review without a worker');
+        prompt.value = '/draft';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        check(!submit.disabled,'draft available without a worker');
+        fixture.targets.pc.enabled = true;
+        window.remote.close(); window.remote.open();
+        await wait();
         prompt.value = 'Please explain the tradeoff';
         form.requestSubmit();
         await wait();
@@ -81,10 +97,17 @@ def test_conversation_ui_in_chrome(tmp_path):
         document.querySelector('.rq-new').click();
         check(!prompt.disabled && !route[0].disabled,'new chat unlocks');
         document.querySelector('[data-filter=tasks]').click();
-        document.querySelector('.rq-conversation').click();
+        document.querySelector('[data-thread^="aaa"]').click();
         check(document.querySelectorAll('.rq-suggestion').length === 3,'only valid drafts');
-        form.querySelectorAll('.rq-modes button')[2].click();
-        check(!prompt.required && prompt.validity.valid,'plan from current discussion');
+        prompt.value = 'ok rồi, lưu insight này lại';
+        form.requestSubmit();
+        await wait();
+        const note = document.querySelector('.inventory-dialog');
+        check(note?.open && note.querySelector('textarea').value === 'Fixture feedback' && sent.length === 1,'review insight locally');
+        note.close();
+        prompt.value = 'Triển luôn đi';
+        form.requestSubmit();
+        check(!prompt.value && sent.length === 1,'multiple choices require selection');
         const first = document.querySelector('.rq-suggestion');
         first.focus();
         window.remote.close(); window.remote.open();
@@ -92,23 +115,55 @@ def test_conversation_ui_in_chrome(tmp_path):
         check(first === document.activeElement,'retain suggestion focus');
         document.querySelector('.rq-suggestion').click();
         check(prompt.value === 'Draft the home screen' && window.sent.length === 1,'draft only');
-        check(form.querySelectorAll('.rq-modes button')[1].getAttribute('aria-pressed') === 'true','task conversion');
+        check(!form.querySelector('.rq-cancel').hidden,'task conversion');
+        prompt.value = '';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        prompt.value = 'Replace the entire task';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
         form.requestSubmit();
         await wait();
-        check(window.sent[1].mode === 'task' && window.sent[1].after === 'a'.repeat(32),'converted task');
+        check(sent[1].mode === 'task' && sent[1].prompt === 'Replace the entire task' && sent[1].after === 'a'.repeat(32),'converted task');
         document.querySelector('.rq-new').click();
         prompt.value = '/break';
         form.requestSubmit();
         check(window.sent.length === 2 && !prompt.validity.valid,'shortcut needs prior dialogue');
-        prompt.value = 'Plan a small reading app';
+        prompt.value = '/break Plan a small reading app';
         prompt.dispatchEvent(new Event('input',{bubbles:true}));
-        form.querySelectorAll('.rq-modes button')[2].click();
+        profile.click();
         form.requestSubmit();
         await wait();
-        check(window.sent[2].mode === 'plan' && !window.sent[2].thread && !window.sent[2].after,'new plan command');
+        check(window.sent[2].mode === 'plan' && !window.sent[2].thread && !window.sent[2].after &&
+          sent[2].portrait === 3 && sent[2].prompt === 'Plan a small reading app','new plan command');
+        profile.click();
         window.fixture.jobs[0].status = 'done';
+        Object.assign(fixture.jobs[0],{mode:'ask',output:'Profile-based text'});
         window.remote.close(); window.remote.open();
         await wait();
+        prompt.value = 'triển luôn';
+        form.requestSubmit();
+        check(prompt.value === 'triển luôn' && sent.length === 3,'disabled profile prevents reuse');
+        profile.click();
+        form.requestSubmit();
+        check(prompt.value.includes('Profile-based text'),'profile task preview');
+        profile.click();
+        form.requestSubmit();
+        check(sent.length === 3,'turning off profile blocks a personalized draft');
+        const protectedText = prompt.value;
+        prompt.value = '';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        prompt.value = protectedText;
+        prompt.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'historyUndo'}));
+        form.requestSubmit();
+        check(sent.length === 3,'undo retains profile protection');
+        form.querySelector('.rq-cancel').click();
+        prompt.value = '/note';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
+        form.requestSubmit();
+        const personalNote = document.querySelector('.inventory-dialog[open]');
+        check(personalNote && sent.length === 3,'local commands remain available after profile opt-out');
+        personalNote.close();
+        prompt.value = '';
+        prompt.dispatchEvent(new Event('input',{bubbles:true}));
         prompt.value = 'Explain the next step';
         window.failNext = true;
         form.requestSubmit();
@@ -143,24 +198,54 @@ def test_conversation_ui_in_chrome(tmp_path):
         window.fixture.jobs[0].status = 'done';
         window.remote.close(); window.remote.open();
         await wait();
-        form.querySelectorAll('.rq-modes button')[2].click();
-        prompt.value = 'Idea';
-        prompt.dispatchEvent(new Event('input',{bubbles:true}));
-        prompt.value = '';
+        prompt.value = 'ok, break ra task đi';
         prompt.dispatchEvent(new Event('input',{bubbles:true}));
         window.fixture.jobs.unshift({...window.fixture.jobs[0],id:'f'.repeat(32),created:4});
         window.remote.close(); window.remote.open();
         await wait();
         window.confirm = () => false;
         form.requestSubmit();
-        check(window.sent.length === 7,'empty plan still checks for a newer turn');
+        check(window.sent.length === 7,'plan checks for a newer turn');
+        window.confirm = () => true;
+        form.requestSubmit();
+        await wait();
+        check(sent[7].mode === 'plan' && !('portrait' in sent[7]),'natural planning with portrait off');
+        document.querySelector('.rq-new').click();
+        prompt.value = '/task Test one thing';
+        form.requestSubmit();
+        check(prompt.value === 'Test one thing' && !form.querySelector('.rq-cancel').hidden && sent.length === 8,'preview explicit task');
+        form.querySelector('.rq-cancel').click();
+        const hub = {...job('1'.repeat(32),'done','task','Review on Hub'),target:'hub',agent:'claude',
+          output:'https://cc.khoindq.com/#/s/test\\nReport https://github.com/example/repo/pull/123'};
+        fixture.jobs.unshift({...hub,id:'2'.repeat(32),mode:'ask',status:'cancelled',output:''},hub);
+        window.remote.close(); window.remote.open();
+        await wait();
+        document.querySelector('[data-thread^="111"]').click();
+        prompt.value = '/review';
+        form.requestSubmit();
+        const links = document.querySelectorAll('.rq-turn-details[open] a:not([hidden])');
+        check(links.length === 2 && links[0].href.endsWith('/s/test') && links[1].href.endsWith('/pull/123'),'session and PR');
+        prompt.value = '/note';
+        form.requestSubmit();
+        const hubNote = document.querySelector('.inventory-dialog[open]');
+        check(hubNote?.querySelector('textarea').value === 'Report https://github.com/example/repo/pull/123','answer before cancellation');
+        hubNote.close();
+        document.querySelector('.rq-new').click();
+        prompt.value = 'Viết thành bài blog theo giọng tao';
+        form.requestSubmit();
+        await wait();
+        check(sent[8].mode === 'write','writing request');
+        fixture.jobs[0].status = 'done';
+        fixture.jobs[0].output = '# Test title\\n\\nDraft body';
+        await new Promise(resolve => setTimeout(resolve,3200));
+        check(document.getElementById('article-body').value === 'Draft body' && sent.length === 9,'editable writing draft');
         document.title = 'conversation passed';
       });
     </script></body>""")
     page = tmp_path / "conversation.html"
     page.write_text(html)
     result = subprocess.run([chrome, "--headless", "--disable-background-networking",
-                             f"--user-data-dir={tmp_path / 'chrome'}", "--virtual-time-budget=3000",
+                             f"--user-data-dir={tmp_path / 'chrome'}", "--virtual-time-budget=7000",
                              "--dump-dom", page.as_uri()], capture_output=True, timeout=30, check=True)
     title = result.stdout.partition(b"<title>")[2].partition(b"</title>")[0]
     assert title == b"conversation passed"
