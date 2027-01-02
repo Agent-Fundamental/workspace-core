@@ -207,13 +207,21 @@ def test_selected_chat_keeps_task_and_answer_outside_recent_window():
     finish(db, "Review this task")
     second = create(db, 2, mode="ask", thread=first, after=first)["id"]
     finish(db, "A newer answer")
+    library = lambda: {"revision": 1, "files": {"profile.md": "Personal context"}}
     after = second
-    for n in range(3, 54):
-        after = create(db, n, mode="ask", thread=first, after=after)["id"]
+    for n in range(3, 55):
+        payload = dict(action="create", id=f"{n:032x}", target="pc", agent="codex", prompt="Ask again",
+                       due=0, minutes=1, mode="ask", thread=first, after=after, portrait=1)
+        dispatch.request(db, payload, {"pc"}, portrait_library=library)
+        after = payload["id"]
+        if n == 3:
+            finish(db, "Personalized answer")
+            continue
         dispatch.request(db, dict(action="cancel", id=after), {"pc"})
     selected = dict(action="list", thread=first)
-    result = dispatch.request(db, selected, {"pc"})["jobs"]
-    assert [job["id"] for job in result if job["status"] == "done"] == [second, first]
+    result = dispatch.request(db, selected, {"pc"}, portrait_library=library)["jobs"]
+    assert [job["id"] for job in result if job["status"] == "done"] == [f"{3:032x}", second, first]
+    assert next(job for job in result if job["id"] == second)["portrait"] is None
     assert not dispatch.request(db, selected, {"pc"}, project="other")["jobs"]
 
 

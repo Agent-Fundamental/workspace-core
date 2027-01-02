@@ -8,7 +8,7 @@
   let duration, cap, removeLimit, settingsSummary;
   let conversations, threadView, threadTitle, routeDetails, modeInfo, portrait, cancelTask, articleJob;
   let sessionList, sessionSummary;
-  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute, draftAfter;
+  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute, draftAfter, draftPortrait;
   const activeStates = ['queued', 'running', 'stopping'];
   const cards = new Map();
   const noteProjects = new Set();
@@ -281,8 +281,7 @@
     prompt.oninput = () => {
       if (prompt.value.trim()) draftAfter ??= threadJobs().at(-1)?.id;
       else {
-        draftAfter = undefined;
-        mode = 'ask';
+        draftAfter = draftPortrait = undefined;
       }
       renderControls();
     };
@@ -424,7 +423,7 @@
     prompt.setCustomValidity('');
     due.setCustomValidity('');
     retry = notice = articleJob = null;
-    draftAfter = undefined;
+    draftAfter = draftPortrait = undefined;
     window.inventoryUI.reset();
     render();
     if (!matchMedia('(min-width: 701px)').matches) sessionList.open = false;
@@ -491,7 +490,16 @@
     return {card, route, status, title, meta, summary, link, pull, output, usage, stop, keep, draft, suggestions, details};
   }
 
-  function stageTask(text) {
+  function profileMatches(revision) {
+    if (!revision || (usePortrait() && revision === state.library.revision)) return true;
+    feedback.textContent = t('Nội dung này dùng Chân dung. Bật lại đúng phiên bản hoặc xóa và tự viết yêu cầu.',
+      'This text uses Profile. Enable the matching version or clear the text and write your own request.');
+    return false;
+  }
+
+  function stageTask(text, source) {
+    if (!profileMatches(source?.portrait)) return;
+    if (source) draftPortrait = source.portrait;
     prompt.value = text;
     draftAfter = threadJobs().at(-1)?.id;
     prompt.setCustomValidity('');
@@ -569,7 +577,7 @@
         button.disabled = writing || threadJobs().some(item => activeStates.includes(item.status));
         button.onclick = () => {
           if (prompt.value.trim() && !confirm(t('Thay tin nhắn chưa gửi?', 'Replace the unsent message?'))) return;
-          stageTask(suggestion);
+          stageTask(suggestion, job);
         };
       }
       while (row.suggestions.children.length > count) row.suggestions.lastElementChild.remove();
@@ -623,10 +631,10 @@
       const text = task?.[1] || run?.[1];
       const choices = taskChoices(answer);
       if (text && !/^\d+$/.test(text)) stageTask(text);
-      else if (text && choices[Number(text) - 1]) stageTask(choices[Number(text) - 1]);
-      else if (!text && choices.length === 1) stageTask(choices[0]);
+      else if (text && choices[Number(text) - 1]) stageTask(choices[Number(text) - 1], answer);
+      else if (!text && choices.length === 1) stageTask(choices[0], answer);
       else if (!text && answer?.mode === 'ask' && Array.from(answer.output).length <= 3800) stageTask(t(
-        'Thực hiện phương án sau', 'Implement this approach') + '\n\n' + answer.output);
+        'Thực hiện phương án sau', 'Implement this approach') + '\n\n' + answer.output, answer);
       else {
         feedback.textContent = choices.length ? t('Chọn một việc trong danh sách để sửa và chạy.', 'Pick a task above to edit and run.') :
           t('Nhập /task kèm nội dung công việc.', 'Type /task followed by the task description.');
@@ -655,14 +663,14 @@
       if (action === 'note' ? !window.inventoryUI.proposeJob(answer) : !window.startChatDraft(answer)) return true;
     }
     prompt.value = '';
-    draftAfter = undefined;
+    draftAfter = draftPortrait = undefined;
     renderControls();
     return true;
   }
 
   function create(event) {
     event.preventDefault();
-    if (prompt.disabled) return;
+    if (prompt.disabled || !profileMatches(draftPortrait)) return;
     let message = prompt.value.trim();
     const command = normalizedCommand();
     if (mode === 'ask' && localAction(command, message)) return;
@@ -751,7 +759,7 @@
         mode = 'ask';
         filter = 'tasks';
         articleJob = payload.mode === 'write' && visible && !payload.due ? payload.id : null;
-        draftAfter = undefined;
+        draftAfter = draftPortrait = undefined;
         retry = null;
         routeDetails.open = false;
       } else {

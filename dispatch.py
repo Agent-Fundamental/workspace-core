@@ -307,10 +307,13 @@ def request(db, payload, enabled, *, project=None, inventory_root=None, portrait
             if last:
                 recent.append(lookup(db, last[0]))
         if selected and any(job["thread"] == selected for job in recent):
-            latest = next(job for job in recent if job["thread"] == selected)
-            portrait = db.execute("SELECT revision FROM dispatch_portraits WHERE job_id=?", (latest["id"],)).fetchone()
-            discussion = _dialogue(db, selected, portrait[0] if portrait and portrait_library is not None else None).fetchone()
+            discussion = _dialogue(db, selected).fetchone()
             needed = {discussion[0]} if discussion else set()
+            if project is None and portrait_library is not None:
+                revision = db.execute("SELECT revision FROM dispatch_portraits p JOIN dispatch_turns USING(job_id) "
+                                      "WHERE thread=? ORDER BY p.rowid DESC LIMIT 1", (selected,)).fetchone()
+                if revision and (personal := _dialogue(db, selected, revision[0]).fetchone()):
+                    needed.add(personal[0])
             if project is None:
                 # Keep the last answer and task reachable even after the 50-job window moves.
                 needed.update(row[0] for row in db.execute(
