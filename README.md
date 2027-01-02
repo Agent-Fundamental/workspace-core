@@ -25,9 +25,20 @@ For the experimental CC Hub API bridge, run `sh install.sh hub-api-start` on a t
 
 ### Conversations in Work
 
-Start a chat with a question. Ask requests discussion only. Type `/break` or choose **Break into tasks** to get a numbered draft. Pick a suggestion, edit it and send in Task mode when ready. Neither discussion nor planning creates tasks automatically. These are instructions to the agent. Worker permissions are unchanged.
+Start by typing a question. Enter sends and Shift+Enter adds a line. Open the route below the message to change the device, project, agent or time limit for a new conversation.
 
-Each message uses a separate queued run on the same device, agent and project. Each run reserves minutes on claim, even in Ask mode. A reply includes recent completed dialogue within the 4,000-character worker budget, skipping turns with note attachments. Project copies start fresh. The worker does not continue edits in a previous copy.
+| Message | Result |
+| --- | --- |
+| `break ra task` or `/break` | Ask the agent for numbered ideas. Select one to edit it. In a new chat add the topic after `/break`. |
+| `/task 2`, `/task <description>` or `triển luôn` | Prepare an editable task. With several suggestions, pick one first. Review the wording and choose **Run task** to send it. |
+| `review kết quả` or `/review` | Open details of the latest completed task with output, including a GitHub PR link if present. |
+| `lưu insight này lại` or `/note` | Open the last answer as an editable Inventory proposal. Submit and approve separately. |
+| `viết thành bài blog theo giọng tao` or `/write <topic>` | Ask for a Markdown article. Stay in this chat to open the result as an unsaved draft in Writing. |
+| `/draft` | Open the last answer directly in Writing without another run. Save edits and review the manuscript before creating a blog PR. |
+
+Questions, plans, article generation and confirmed tasks each queue a separate run on the same device, agent and project. Each run reserves minutes on claim. Discussion, planning and writing instruct the agent to avoid actions. Worker permissions are unchanged. Recent completed exchanges fit into the remaining 4,000-character prompt budget. Turns with attached Inventory notes are skipped. Project copies start fresh. The worker does not continue edits in a previous copy.
+
+On a PC route, **Profile** opts into excerpts from the synced personal Library. The tab remembers this choice for that Library revision. A keyword match selects profile text and up to two related notes, at most 1,100 characters total. Web stores these excerpts with the job and sends them to the PC agent. Turning Profile off or changing revisions excludes prior personalized turns from subsequent prompts. Existing jobs and output remain. This setting does not grant Dot access or send Library excerpts to CC Hub.
 
 Work shows up to 50 recent turns with active work first. An open conversation also keeps its latest turn and the last completed exchange eligible for planning. Reviewing means a completed task has output to check. Completion does not establish that a PR merged.
 
@@ -60,7 +71,7 @@ From the repository root, install the authoring SDK with `npm install --no-save 
 5. For a trusted browser, select **30 days**. The same browser cookie keeps access across restarts until the fixed expiry. No notes are shared at pairing time. Work asks you to confirm requests without a daily count limit. Jobs still use the shared daily minutes budget. **Auto-approve** enables `run_job` for the chosen PC agent, project and minutes cap (1-10). Any prompt in that scope can run without further review. Use a disposable project. Dot can read its latest eight jobs including output and usage. If the connection drops, check Jobs before sending again.
 6. Use **Revoke access** in Work to disconnect. One browser can be paired at a time. If its cookies are cleared, revoke before pairing again. Changing the Web origin or configured key hashes invalidates persistent access. Approved jobs remain in the queue. Stop them separately in Work. Revocation cannot recall data already read. PC jobs can wait offline. Claude requires an online Hub worker and individual approval.
 
-Use **Work > Connect Dot > Library for Dot** to share the current synced profile and notes with one persistent pairing. Check the file names before confirming. The recipient can fetch each file on demand and may include text in a job. Web never appends the files to jobs. Repeat after a sync to share a new snapshot. **Stop sharing** blocks future reads while keeping the pairing. Previously read copies may remain with the recipient. Reload an already open Dot browser tab once after upgrading to get the new tools. The Refresh button only polls for status.
+Use **Work > Connect Dot > Library for Dot** to share the current synced profile and notes with one persistent pairing. Check the file names before confirming. The recipient can fetch each file on demand and may include text in a job. Web never appends the files to Dot jobs. Repeat after a sync to share a new snapshot. **Stop sharing** blocks future reads while keeping the pairing. Previously read copies may remain with the recipient. Reload an already open Dot browser tab once after upgrading to get the new tools. The Refresh button only polls for status.
 
 Existing 30-day pairings keep their eight requests per UTC day until the owner selects **Work > Connect Dot > Remove request limit**. Reload any Dot page opened before the upgrade once to enable submissions. The cookie, expiry, job history and approved scope stay the same. `list_jobs` returns `remaining: null` when the count limit is off. Pairing clients must explicitly pass `uncapped: true` to request this mode.
 

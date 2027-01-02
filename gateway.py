@@ -119,7 +119,8 @@ def run(path, data, enabled):
         if path == "/worker":
             return dispatch.worker(db, enabled, data)
         if path == "/api/jobs":
-            return dispatch.request(db, data, enabled, inventory_root=desk.LOCAL / "inventory")
+            return dispatch.request(db, data, enabled, inventory_root=desk.LOCAL / "inventory",
+                                    portrait_library=lambda: web_library(db, {"action": "snapshot"}))
         if path == "/api/library":
             return web_library(db, data)
         if path == "/api/inventory":

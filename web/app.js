@@ -868,11 +868,23 @@ async function initialize() {
   }
 }
 window.blogUI = {api, notify};
+function chatContent(job) {
+  if (job?.status !== 'done' || typeof job.output !== 'string' || !job.output.trim()) return null;
+  const output = job.output.trim();
+  const heading = output.match(/^#{1,6}\s+(.+?)(?:\s+#+)?(?:\r?\n|$)/);
+  const body = output.slice(heading?.[0].length || 0).trim();
+  return {title: heading?.[1].trim() || t('Bản nháp từ trò chuyện', 'Draft from chat'), body: body || output};
+}
+window.startChatDraft = job => {
+  const content = chatContent(job);
+  return !!content && window.deskUI.createDraft(content.body, content.title);
+};
 window.deskUI = {
   api,
   notify,
+  chatContent,
   createDraft(body, title) {
-    if (!state.library || !canLeave()) return;
+    if (!state.library || state.library.org || !canLeave()) return false;
     openDraft({
       id: crypto.randomUUID().replace(/-/g, ''),
       rev: 0,
@@ -885,6 +897,8 @@ window.deskUI = {
       pr: ''
     });
     edited();
+    $('article-title').focus();
+    return true;
   }
 };
 document.addEventListener('DOMContentLoaded', initialize, {once: true});
