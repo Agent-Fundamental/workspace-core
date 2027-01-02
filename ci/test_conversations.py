@@ -179,6 +179,18 @@ def test_notes_turns_are_excluded_and_idempotent(monkeypatch, legacy):
     assert "Attached request" not in job["prompt"]
 
 
+def test_private_conversations_do_not_displace_visible_activity():
+    db = sqlite3.connect(":memory:")
+    public = create(db, 1)
+    finish(db)
+    for n in range(2, 53):
+        payload = dict(public, id=f"{n:032x}", portrait=1)
+        dispatch.request(db, payload, {"pc"}, portrait_library=lambda: {"revision": 1, "files": {"profile.md": "Background"}})
+        dispatch.request(db, dict(action="cancel", id=payload["id"]), {"pc"})
+    result = dispatch.request(db, dict(action="list", thread=payload["id"]), {"pc"}, project="scratch")
+    assert [job["id"] for job in result["jobs"]] == [public["id"]]
+
+
 def test_older_active_turn_remains_controllable():
     db = sqlite3.connect(":memory:")
     first = create(db, 1)

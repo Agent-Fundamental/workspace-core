@@ -215,6 +215,7 @@
     threadTitle = node('h2', threadView, 'rq-thread-title');
     list = node('div', threadView, 'rq-list');
     form = node('form', threadView, 'rq-panel rq-composer');
+    form.noValidate = true;
     prompt = field(form, 'textarea', 'Bạn muốn làm gì?', 'What would you like to do?');
     prompt.maxLength = 8000;
     prompt.rows = 2;
@@ -282,8 +283,8 @@
       else {
         draftAfter = undefined;
         mode = 'ask';
-        renderControls();
       }
+      renderControls();
     };
     form.oninput = () => {
       due.setCustomValidity('');
@@ -371,7 +372,9 @@
     modeInfo.textContent = t('Mỗi lượt dùng số phút đã chọn. Chat yêu cầu trợ lý chỉ thảo luận, quyền trên máy vẫn giữ nguyên. Dùng /task để soạn việc, /break để tách việc.',
       'Each turn reserves the selected minutes. Chat asks for discussion only. Device permissions stay the same. Use /task to prepare work or /break to plan.');
     routeDetails.classList.toggle('rq-fixed', !!selectedThread);
-    submit.disabled = writing || busyThread || (!!selectedThread && !threadJobs().length) || !machine?.enabled || !machine.agents.includes(agent.value) || !available;
+    const canSend = machine?.enabled && machine.agents.includes(agent.value) && available;
+    submit.disabled = writing || busyThread || (!!selectedThread && !threadJobs().length) ||
+      (!canSend && !(mode === 'ask' && localCommand(normalizedCommand())));
     renderSettings();
     budget.textContent = snapshot ?
       t('Phút đã giữ chỗ hôm nay (UTC)', 'Minutes reserved today (UTC)') + ' · ' +
@@ -582,16 +585,25 @@
       (job.suggestions || []).filter(text => Array.from(text).length <= 4000) : [];
   }
 
+  function normalizedCommand() {
+    return prompt.value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
+      .replace(/\s+/g, ' ').replace(/^(?:ok roi|oke|ok)[, ]+/, '').replace(/[.!]+$/, '').trim();
+  }
+
+  function localCommand(command) {
+    if (['/note', 'luu insight nay lai', 'luu insight nay', 'luu ghi chu nay', 'save this insight'].includes(command)) return 'note';
+    if (['/draft', 'mo ban nhap', 'luu ban nhap'].includes(command)) return 'draft';
+    if (['/review', 'review ket qua', 'xem ket qua', 'review results'].includes(command)) return 'review';
+  }
+
   function localAction(command, message) {
     const jobs = threadJobs();
     const last = jobs.at(-1);
     const answer = last?.status === 'done' && last.output.trim() ? last : null;
     const task = message.match(/^\/task(?:\s+([\s\S]+))?$/i);
     const run = /^(?:trien luon|lam luon|chay task|trien khai luon|run task)(?: (?:task )?(\d+))?(?: di)?$/.exec(command);
-    const note = ['/note', 'luu insight nay lai', 'luu insight nay', 'luu ghi chu nay', 'save this insight'].includes(command);
-    const draft = ['/draft', 'mo ban nhap', 'luu ban nhap'].includes(command);
-    const review = ['/review', 'review ket qua', 'xem ket qua', 'review results'].includes(command);
-    if (!task && !run && !note && !draft && !review) return false;
+    const action = localCommand(command);
+    if (!task && !run && !action) return false;
     if (draftAfter && draftAfter !== last?.id) {
       feedback.textContent = t('Có tin mới. Kiểm tra câu trả lời rồi nhập lại yêu cầu.', 'New reply. Check it and retype your request.');
       return true;
@@ -614,7 +626,7 @@
       }
       return true;
     }
-    if (review) {
+    if (action === 'review') {
       const result = jobs.findLast(job => (job.mode || 'task') === 'task' && job.status === 'done' && job.output.trim());
       if (!result) {
         feedback.textContent = t('Chưa có kết quả công việc để xem.', 'No task results to review yet.');
@@ -623,23 +635,24 @@
       const row = cards.get(result.id);
       row.details.open = true;
       row.card.scrollIntoView({block:'start'});
-    } else if (!answer || (note && !noteProjects.has(answer.project))) {
+    } else if (!answer || (action === 'note' && !noteProjects.has(answer.project))) {
       feedback.textContent = t('Cần một câu trả lời đã hoàn tất.', 'Finish a reply first.');
       return true;
-    } else if (note) window.inventoryUI.proposeJob(answer);
+    } else if (action === 'note') window.inventoryUI.proposeJob(answer);
     else if (!window.startChatDraft(answer)) return true;
     prompt.value = '';
     draftAfter = undefined;
+    renderControls();
     return true;
   }
 
   function create(event) {
     event.preventDefault();
-    if (submit.disabled) return;
+    if (prompt.disabled) return;
     let message = prompt.value.trim();
-    const command = message.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd')
-      .replace(/^(?:ok|oke|ok roi)[, ]+/, '').replace(/[.!]+$/, '').replace(/\s+/g, ' ').trim();
+    const command = normalizedCommand();
     if (mode === 'ask' && localAction(command, message)) return;
+    if (submit.disabled) return;
     const plan = /^(?:\/break|break ra tasks?|tach viec|chia thanh tasks?|tach thanh tasks?|break into tasks)(?: di| cho t(?:ao)?)?$/.test(command);
     const write = /^(?:\/write\b|viet (?:thanh |lai thanh )?(?:mot )?bai blog\b|turn this into a blog post\b)/.test(command);
     const intent = mode === 'task' ? mode : plan || /^\/break\s/i.test(message) ? 'plan' : write ? 'write' : 'ask';

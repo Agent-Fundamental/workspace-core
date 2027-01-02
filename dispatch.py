@@ -292,25 +292,18 @@ def request(db, payload, enabled, *, project=None, inventory_root=None, portrait
         for target, projects, agents, seen in db.execute("SELECT * FROM dispatch_targets"):
             targets[target].update(projects=json.loads(projects), agents=json.loads(agents),
                                    online=seen > now - TTL)
-        jobs = db.execute(f"SELECT {TURN_PUBLIC}, incoming, outgoing, cached FROM dispatch_jobs "
-                          "LEFT JOIN dispatch_usage ON job_id=id "
-                          "WHERE (? IS NULL OR project=?) "
+        visible = ("FROM dispatch_jobs LEFT JOIN dispatch_turns t ON t.job_id=id "
+                   "LEFT JOIN dispatch_usage u ON u.job_id=id "
+                   "WHERE (? IS NULL OR (project=? AND NOT EXISTS (SELECT 1 FROM dispatch_turns private "
+                   "JOIN dispatch_portraits USING(job_id) WHERE private.thread=COALESCE(t.thread,dispatch_jobs.id)))) ")
+        jobs = db.execute(f"SELECT {PUBLIC},COALESCE(t.mode,'task'),COALESCE(t.thread,id),incoming,outgoing,cached {visible}"
                           "ORDER BY (status IN ('queued','running','stopping')) DESC,dispatch_jobs.rowid DESC LIMIT 50",
                           (project, project))
         recent = [_job(row) for row in jobs]
         selected = payload.get("thread") if action == "list" else None
-        if project is not None:
-            threads = {job["thread"] for job in recent} | ({selected} if selected else set())
-            placeholders = ",".join("?" for _ in threads)
-            private_threads = {row[0] for row in db.execute(
-                f"SELECT DISTINCT thread FROM dispatch_turns WHERE thread IN ({placeholders}) "
-                "AND EXISTS (SELECT 1 FROM dispatch_portraits WHERE dispatch_portraits.job_id=dispatch_turns.job_id)",
-                list(threads))} if threads else set()
-            recent = [job for job in recent if job["thread"] not in private_threads]
-        if selected and (project is None or selected not in private_threads) and not any(job["thread"] == selected for job in recent):
-            last = db.execute("SELECT id FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
-                              "WHERE COALESCE(thread,id)=? AND (? IS NULL OR project=?) "
-                              "ORDER BY dispatch_jobs.rowid DESC LIMIT 1", (selected, project, project)).fetchone()
+        if selected and not any(job["thread"] == selected for job in recent):
+            last = db.execute(f"SELECT id {visible}AND COALESCE(t.thread,id)=? "
+                              "ORDER BY dispatch_jobs.rowid DESC LIMIT 1", (project, project, selected)).fetchone()
             if last:
                 recent.append(lookup(db, last[0]))
         if selected and any(job["thread"] == selected for job in recent):

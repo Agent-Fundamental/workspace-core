@@ -32,6 +32,8 @@ def test_chat_writing_review_in_chrome(tmp_path):
           history:'PRIVATE HISTORY',project:'scratch',output:'# Public title\\n\\nPublic body'};
         check(!window.startChatDraft({...job,status:'running'}),'reject unfinished');
         check(!window.startChatDraft({...job,output:''}),'reject empty');
+        check(window.deskUI.chatContent({...job,target:'hub',output:'https://cc.khoindq.com/#/s/example\\n' + job.output}).body === 'Public body','strip session link');
+        check(window.deskUI.chatContent({...job,target:'pc',project:'reading',output:job.output+'\\n\\n> Snapshot 0123456789ab'}).body === 'Public body','strip snapshot');
         check(window.startChatDraft(job),'open draft');
         check(document.getElementById('article-title').value === 'Public title','heading title');
         check(document.getElementById('article-body').value === 'Public body','output only');
