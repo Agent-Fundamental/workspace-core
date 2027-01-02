@@ -8,7 +8,7 @@
   let duration, cap, removeLimit, settingsSummary;
   let conversations, threadView, threadTitle, routeDetails, modeInfo, portrait, cancelTask, articleJob;
   let sessionList, sessionSummary;
-  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute, draftAfter, draftPortrait;
+  let selectedThread = null, filter = 'tasks', mode = 'ask', draftRoute, draftAfter, draftPortrait, undoPortrait;
   const activeStates = ['queued', 'running', 'stopping'];
   const cards = new Map();
   const noteProjects = new Set();
@@ -278,9 +278,11 @@
     connection = node('p', root, 'rq-message');
     connection.setAttribute('role', 'status');
     form.onchange = () => renderSettings();
-    prompt.oninput = () => {
-      if (prompt.value.trim()) draftAfter ??= threadJobs().at(-1)?.id;
-      else {
+    prompt.oninput = event => {
+      if (prompt.value.trim()) {
+        draftAfter ??= threadJobs().at(-1)?.id;
+        if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') draftPortrait ??= undoPortrait;
+      } else {
         draftAfter = draftPortrait = undefined;
       }
       renderControls();
@@ -423,7 +425,7 @@
     prompt.setCustomValidity('');
     due.setCustomValidity('');
     retry = notice = articleJob = null;
-    draftAfter = draftPortrait = undefined;
+    draftAfter = draftPortrait = undoPortrait = undefined;
     window.inventoryUI.reset();
     render();
     if (!matchMedia('(min-width: 701px)').matches) sessionList.open = false;
@@ -499,7 +501,7 @@
 
   function stageTask(text, source) {
     if (!profileMatches(source?.portrait)) return;
-    if (source) draftPortrait = source.portrait;
+    if (source) draftPortrait = undoPortrait = source.portrait;
     prompt.value = text;
     draftAfter = threadJobs().at(-1)?.id;
     prompt.setCustomValidity('');
@@ -663,18 +665,18 @@
       if (action === 'note' ? !window.inventoryUI.proposeJob(answer) : !window.startChatDraft(answer)) return true;
     }
     prompt.value = '';
-    draftAfter = draftPortrait = undefined;
+    draftAfter = draftPortrait = undoPortrait = undefined;
     renderControls();
     return true;
   }
 
   function create(event) {
     event.preventDefault();
-    if (prompt.disabled || !profileMatches(draftPortrait)) return;
+    if (prompt.disabled) return;
     let message = prompt.value.trim();
     const command = normalizedCommand();
     if (mode === 'ask' && localAction(command, message)) return;
-    if (submit.disabled) return;
+    if (submit.disabled || !profileMatches(draftPortrait)) return;
     const plan = /^(?:\/break|break ra tasks?|tach viec|chia thanh tasks?|tach thanh tasks?|break into tasks)(?: di| cho t(?:ao)?)?$/.test(command);
     const write = /^(?:\/write\b|viet (?:thanh |lai thanh )?(?:mot )?bai blog\b|turn this into a blog post\b)/.test(command);
     const intent = mode === 'task' ? mode : plan || /^\/break\s/i.test(message) ? 'plan' : write ? 'write' : 'ask';
@@ -759,7 +761,7 @@
         mode = 'ask';
         filter = 'tasks';
         articleJob = payload.mode === 'write' && visible && !payload.due ? payload.id : null;
-        draftAfter = draftPortrait = undefined;
+        draftAfter = draftPortrait = undoPortrait = undefined;
         retry = null;
         routeDetails.open = false;
       } else {
