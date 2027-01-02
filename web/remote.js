@@ -428,7 +428,10 @@
     window.inventoryUI.reset();
     render();
     if (!matchMedia('(min-width: 701px)').matches) sessionList.open = false;
-    if (selectedThread) list.lastElementChild?.scrollIntoView({block: 'end'});
+    if (selectedThread) {
+      list.lastElementChild?.scrollIntoView({block: 'end'});
+      refresh();
+    }
     prompt.focus({preventScroll: true});
   }
 
@@ -474,15 +477,18 @@
     const meta = node('p', details, 'rq-meta');
     const usage = node('p', details, 'rq-meta');
     const link = node('a', details, 'rq-link');
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
+    const pull = node('a', details, 'rq-link');
+    for (const anchor of [link, pull]) {
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+    }
     const keep = node('button', actions);
     const draft = node('button', actions);
     keep.type = draft.type = 'button';
     const stop = node('button', card, 'rq-stop');
     stop.type = 'button';
     stop.onclick = () => mutate({action: 'cancel', id});
-    return {card, route, status, title, meta, summary, link, output, usage, stop, keep, draft, suggestions, details};
+    return {card, route, status, title, meta, summary, link, pull, output, usage, stop, keep, draft, suggestions, details};
   }
 
   function stageTask(text) {
@@ -521,10 +527,15 @@
       const url = job.output.split('\n', 1)[0];
       const session = job.target === 'hub' && /^https:\/\/cc\.khoindq\.com\/#\/s\/[A-Za-z0-9_]{1,128}$/.test(url);
       const pr = job.output.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/);
-      row.link.hidden = !session && !pr;
-      if (!row.link.hidden) {
-        row.link.href = session ? url : pr[0];
-        row.link.textContent = session ? t('Mở phiên CC Hub', 'Open CC Hub session') : t('Xem PR trên GitHub', 'Review PR on GitHub');
+      row.link.hidden = !session;
+      if (session) {
+        row.link.href = url;
+        row.link.textContent = t('Mở phiên CC Hub', 'Open CC Hub session');
+      }
+      row.pull.hidden = !pr;
+      if (pr) {
+        row.pull.href = pr[0];
+        row.pull.textContent = t('Xem PR trên GitHub', 'Review PR on GitHub');
       }
       const content = job.output || (activeStates.includes(job.status) ? '' : t('Chưa có đầu ra.', 'No output yet.'));
       if (row.content !== content) {
@@ -599,7 +610,6 @@
   function localAction(command, message) {
     const jobs = threadJobs();
     const last = jobs.at(-1);
-    const answer = last?.status === 'done' && last.output.trim() ? last : null;
     const task = message.match(/^\/task(?:\s+([\s\S]+))?$/i);
     const run = /^(?:trien luon|lam luon|chay task|trien khai luon|run task)(?: (?:task )?(\d+))?(?: di)?$/.exec(command);
     const action = localCommand(command);
@@ -609,6 +619,7 @@
       return true;
     }
     if (task || run) {
+      const answer = last?.status === 'done' && last.output.trim() ? last : null;
       const text = task?.[1] || run?.[1];
       const choices = taskChoices(answer);
       if (text && !/^\d+$/.test(text)) stageTask(text);
@@ -635,11 +646,14 @@
       const row = cards.get(result.id);
       row.details.open = true;
       row.card.scrollIntoView({block:'start'});
-    } else if (!answer || (action === 'note' && !noteProjects.has(answer.project))) {
-      feedback.textContent = t('Cần một câu trả lời đã hoàn tất.', 'Finish a reply first.');
-      return true;
-    } else if (action === 'note') window.inventoryUI.proposeJob(answer);
-    else if (!window.startChatDraft(answer)) return true;
+    } else {
+      const answer = jobs.findLast(job => window.deskUI.chatContent(job));
+      if (!answer || (action === 'note' && !noteProjects.has(answer.project))) {
+        feedback.textContent = t('Cần một câu trả lời đã hoàn tất.', 'Finish a reply first.');
+        return true;
+      }
+      if (action === 'note' ? !window.inventoryUI.proposeJob(answer) : !window.startChatDraft(answer)) return true;
+    }
     prompt.value = '';
     draftAfter = undefined;
     renderControls();

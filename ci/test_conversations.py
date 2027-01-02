@@ -201,6 +201,22 @@ def test_older_active_turn_remains_controllable():
     assert state["jobs"][0]["id"] == first["id"]
 
 
+def test_selected_chat_keeps_task_and_answer_outside_recent_window():
+    db = sqlite3.connect(":memory:")
+    first = create(db, 1)["id"]
+    finish(db, "Review this task")
+    second = create(db, 2, mode="ask", thread=first, after=first)["id"]
+    finish(db, "A newer answer")
+    after = second
+    for n in range(3, 54):
+        after = create(db, n, mode="ask", thread=first, after=after)["id"]
+        dispatch.request(db, dict(action="cancel", id=after), {"pc"})
+    selected = dict(action="list", thread=first)
+    result = dispatch.request(db, selected, {"pc"})["jobs"]
+    assert [job["id"] for job in result if job["status"] == "done"] == [second, first]
+    assert not dispatch.request(db, selected, {"pc"}, project="other")["jobs"]
+
+
 def test_legacy_jobs_are_replyable_and_reply_ids_required():
     db = sqlite3.connect(":memory:")
     first = create(db, 1)

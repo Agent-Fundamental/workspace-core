@@ -310,10 +310,20 @@ def request(db, payload, enabled, *, project=None, inventory_root=None, portrait
             latest = next(job for job in recent if job["thread"] == selected)
             portrait = db.execute("SELECT revision FROM dispatch_portraits WHERE job_id=?", (latest["id"],)).fetchone()
             discussion = _dialogue(db, selected, portrait[0] if portrait and portrait_library is not None else None).fetchone()
-            if discussion and not any(job["id"] == discussion[0] for job in recent):
-                prior = lookup(db, discussion[0])
-                if project is None or prior["project"] == project:
-                    recent.append(prior)
+            needed = {discussion[0]} if discussion else set()
+            if project is None:
+                # Keep the last answer and task reachable even after the 50-job window moves.
+                needed.update(row[0] for row in db.execute(
+                    "SELECT id FROM dispatch_jobs WHERE rowid IN ("
+                    "SELECT MAX(dispatch_jobs.rowid) FROM dispatch_jobs LEFT JOIN dispatch_turns ON job_id=id "
+                    "WHERE COALESCE(thread,id)=? AND status='done' AND trim(output)<>'' "
+                    "GROUP BY COALESCE(mode,'task')='task')", (selected,)))
+            needed.difference_update(job["id"] for job in recent)
+            if needed:
+                slots = ",".join("?" for _ in needed)
+                earlier = db.execute(f"SELECT id {visible}AND id IN ({slots}) ORDER BY dispatch_jobs.rowid DESC",
+                                     (project, project, *needed))
+                recent.extend(lookup(db, key) for key, in earlier)
         if portrait_library is not None and project is None:
             placeholders = ",".join("?" for _ in recent)
             revisions = dict(db.execute(f"SELECT job_id,revision FROM dispatch_portraits WHERE job_id IN ({placeholders})",

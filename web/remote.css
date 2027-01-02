@@ -28,7 +28,7 @@
 .rq-dot summary { cursor: pointer; color: var(--green); padding: 10px 0; }
 .rq-dot label[hidden] { display: none; }
 .rq-dot .rq-stop { margin-inline-start: 12px; }
-.rq-dot .rq-link:not([hidden]) + .rq-link { margin-inline-start: 16px; }
+.rq-dot .rq-link:not([hidden]) + .rq-link, .rq-turn-details .rq-link:not([hidden]) + .rq-link { margin-inline-start: 16px; }
 .rq-budget, .rq-state {
   border-radius: 20px;
   padding: 5px 12px;

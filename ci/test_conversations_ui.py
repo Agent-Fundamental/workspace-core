@@ -185,6 +185,22 @@ def test_conversation_ui_in_chrome(tmp_path):
         form.requestSubmit();
         check(prompt.value === 'Test one thing' && !form.querySelector('.rq-cancel').hidden && sent.length === 8,'preview explicit task');
         form.querySelector('.rq-cancel').click();
+        const hub = {...job('1'.repeat(32),'done','task','Review on Hub'),target:'hub',agent:'claude',
+          output:'https://cc.khoindq.com/#/s/test\\nReport https://github.com/example/repo/pull/123'};
+        fixture.jobs.unshift({...hub,id:'2'.repeat(32),mode:'ask',status:'cancelled',output:''},hub);
+        window.remote.close(); window.remote.open();
+        await wait();
+        document.querySelector('[data-thread^="111"]').click();
+        prompt.value = '/review';
+        form.requestSubmit();
+        const links = document.querySelectorAll('.rq-turn-details[open] a:not([hidden])');
+        check(links.length === 2 && links[0].href.endsWith('/s/test') && links[1].href.endsWith('/pull/123'),'session and PR');
+        prompt.value = '/note';
+        form.requestSubmit();
+        const hubNote = document.querySelector('.inventory-dialog[open]');
+        check(hubNote?.querySelector('textarea').value === 'Report https://github.com/example/repo/pull/123','answer before cancellation');
+        hubNote.close();
+        document.querySelector('.rq-new').click();
         prompt.value = 'Viết thành bài blog theo giọng tao';
         form.requestSubmit();
         await wait();
